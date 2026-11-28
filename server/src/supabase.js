@@ -95,6 +95,10 @@ export function createSupabaseApi(config) {
     createOrder: (order) => request('rental_orders', { method: 'POST', body: JSON.stringify(order) }).then((rows) => rows?.[0] || null),
     getOrderByToken: (token) => getOne(`rental_orders?client_token=eq.${encodeURIComponent(token)}&select=*`),
     getOrder: (id) => getOne(`rental_orders?id=eq.${encodeURIComponent(id)}&select=*`),
+    listOrdersByIds: (ids) => {
+      const values = inList(ids);
+      return values ? request(`rental_orders?id=in.(${values})&select=id,laptop_id,customer_name,customer_phone,rental_start_date,rental_end_date,status,total_amount,deposit_amount,delivery_type,created_at,updated_at&limit=5000`) : Promise.resolve([]);
+    },
     listOrdersByGroupId: (groupId) => groupId
       ? request(`rental_orders?order_group_id=eq.${encodeURIComponent(groupId)}&select=*&order=created_at.asc&limit=30`)
       : Promise.resolve([]),
@@ -135,6 +139,9 @@ export function createSupabaseApi(config) {
       const values = inList(orderIds);
       return values ? request(`rental_order_payments?order_id=in.(${values})&select=*&order=created_at.desc&limit=500`) : Promise.resolve([]);
     },
+    listPaidPaymentsBetween: (from, until) => request(
+      `rental_order_payments?status=eq.paid&paid_at=gte.${encodeURIComponent(from)}&paid_at=lt.${encodeURIComponent(until)}&select=*&order=paid_at.desc&limit=5000`
+    ),
     getPaymentByOperationId: (operationId) => getOne(`rental_order_payments?operation_id=eq.${encodeURIComponent(operationId)}&select=*&limit=1`),
     createOrderPayment: (payment) => request('rental_order_payments', {
       method:'POST', body:JSON.stringify(payment)

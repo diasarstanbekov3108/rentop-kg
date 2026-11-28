@@ -26,6 +26,29 @@ function paymentPayloadObject(value) {
     return {};
   }
 }
+function paymentBreakdown(payment) {
+  const payload = paymentPayloadObject(payment?.bank_payload);
+  return payload?.breakdown && typeof payload.breakdown === 'object' ? payload.breakdown : {};
+}
+function financeRentalAmount(payment, order) {
+  if (payment?.purpose === 'extension') return Math.max(0, Number(payment.amount || 0));
+  const breakdown = paymentBreakdown(payment);
+  const stated = Number(breakdown.rental_amount);
+  if (Number.isFinite(stated) && stated >= 0) return stated;
+  return Math.max(0, Number(payment?.amount || 0) - Number(breakdown.deposit_amount || 0) - Number(breakdown.delivery_fee || 0));
+}
+function financeDepositAmount(payment, order) {
+  if (payment?.purpose === 'extension' || payment?.purpose === 'reservation') return 0;
+  const stated = Number(paymentBreakdown(payment).deposit_amount);
+  if (Number.isFinite(stated) && stated >= 0) return stated;
+  return Math.min(Number(order?.deposit_amount || 0), Number(payment?.amount || 0));
+}
+function financeDate(value) {
+  const raw = String(value || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) return '';
+  return raw;
+}
+function nextDate(value) { return addCalendarDays(value, 1); }
 function exactDeadline(paidAt, days) { return new Date(Date.parse(paidAt) + Math.max(1, Number(days) || 1) * 86_400_000).toISOString(); }
 function extendExactDeadline(currentEnd, oldDate, newDate) {
   if (!currentEnd) return null;
@@ -120,6 +143,49 @@ export default async function handler(request, response) {
   try {
     if (request.method === 'GET') {
       if (String(request.query?.access || '') === '1') return reply(response, 200, { manager:true });
+      if (String(request.query?.finance || '') === '1') {
+        const from = financeDate(request.query?.from);
+        const to = financeDate(request.query?.to);
+        if (!from || !to || from > to) return reply(response, 400, { error:'Укажите корректный период отчёта.' });
+        const rangeDays = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+        if (rangeDays > 731) return reply(response, 400, { error:'За один отчёт можно выбрать период не более двух лет.' });
+        const payments = await database.listPaidPaymentsBetween(`${from}T00:00:00.000Z`, `${nextDate(to)}T00:00:00.000Z`);
+        const paymentOrders = await database.listOrdersByIds(payments.map(payment => payment.order_id));
+        const [laptops, testEvents] = await Promise.all([
+          database.listLaptopsByIds(paymentOrders.map(order => order.laptop_id)).catch(() => []),
+          database.listOrdersWithEvent(paymentOrders.map(order => order.id), 'chief_admin_marked_test_order_from_web').catch(() => [])
+        ]);
+        const ordersById = new Map(paymentOrders.map(order => [String(order.id), order]));
+        const laptopsById = new Map(laptops.map(laptop => [String(laptop.id), laptop]));
+        const testOrderIds = new Set(testEvents.map(event => String(event.order_id)));
+        const entries = payments
+          .filter(payment => ['rental','balance','extension'].includes(String(payment.purpose || 'rental')))
+          .map(payment => {
+            const order = ordersById.get(String(payment.order_id));
+            if (!order || testOrderIds.has(String(order.id))) return null;
+            const laptop = laptopsById.get(String(order.laptop_id));
+            const breakdown = paymentBreakdown(payment);
+            return {
+              payment_id:payment.id,
+              payment_purpose:payment.purpose || 'rental',
+              paid_at:payment.paid_at || payment.updated_at || payment.created_at,
+              amount:Number(payment.amount || 0),
+              rental_amount:financeRentalAmount(payment, order),
+              deposit_amount:financeDepositAmount(payment, order),
+              delivery_amount:Math.max(0, Number(breakdown.delivery_fee || 0)),
+              order_id:order.id,
+              order_reference:String(order.id).slice(0, 8).toUpperCase(),
+              customer_name:order.customer_name || 'Клиент',
+              customer_phone:order.customer_phone || '',
+              laptop_title:laptop?.title || laptop?.name || 'Ноутбук Rentop',
+              rental_start_date:order.rental_start_date || '',
+              rental_end_date:order.rental_end_date || '',
+              order_status:order.status || ''
+            };
+          })
+          .filter(Boolean);
+        return reply(response, 200, { ok:true, from, to, entries });
+      }
       if (String(request.query?.catalog || '') === '1') {
         if (!isChiefAdmin) return reply(response, 403, { error:'Управление каталогом доступно только главному администратору.' });
         return reply(response, 200, { ok:true, catalog:await database.listCatalogLaptops() });

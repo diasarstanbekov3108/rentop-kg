@@ -40,6 +40,10 @@ const financeOpenButton = document.getElementById('manager-finance-open');
 const financeCloseButton = document.getElementById('manager-finance-close');
 const financeSummary = document.getElementById('manager-finance-summary');
 const financeList = document.getElementById('manager-finance-list');
+const financeCustomForm = document.getElementById('manager-finance-custom');
+const financeFromInput = document.getElementById('manager-finance-from');
+const financeToInput = document.getElementById('manager-finance-to');
+const financeExportButton = document.getElementById('manager-finance-export');
 const mobileNavToggle = document.getElementById('manager-mobile-nav-toggle');
 const mobileNavClose = document.getElementById('manager-mobile-nav-close');
 const mobileNavBackdrop = document.getElementById('manager-mobile-nav-backdrop');
@@ -72,6 +76,8 @@ const paymentDrafts = new Map();
 const replacementSelections = new Map();
 let replacementPickerState = { orderId:'', filter:'all', query:'', selectedId:'' };
 let financePeriod = 'month';
+let financeFocus = 'all';
+let financeEntries = [];
 
 const escape = value => String(value || '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#039;' }[char]));
 const date = value => value ? new Intl.DateTimeFormat('ru-RU', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' }).format(new Date(value)) : '—';
@@ -116,41 +122,74 @@ const nextAction = order => {
   return null;
 };
 
-function financePayments(period = financePeriod) {
-  const now = new Date();
-  const start = new Date(now);
-  if (period === 'week') start.setDate(now.getDate() - 6);
-  else start.setDate(1);
-  start.setHours(0, 0, 0, 0);
-  const unique = new Map();
-  orders.filter(order => !order.is_test).forEach(order => (order.payments || []).forEach(payment => {
-    if (payment?.status !== 'paid' || !['rental','balance','extension'].includes(payment?.purpose || 'rental')) return;
-    const paidAt = new Date(payment.paid_at || payment.updated_at || payment.created_at || 0);
-    if (Number.isNaN(paidAt.getTime()) || paidAt < start || paidAt > now) return;
-    const key = String(payment.id || payment.operation_id || `${order.id}:${payment.purpose}:${payment.amount}`);
-    if (!unique.has(key)) unique.set(key, { payment, order, paidAt });
-  }));
-  return [...unique.values()].sort((left, right) => right.paidAt - left.paidAt);
+function bishkekIsoDate(value = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone:'Asia/Bishkek', year:'numeric', month:'2-digit', day:'2-digit' }).formatToParts(value);
+  const map = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${map.year}-${map.month}-${map.day}`;
 }
-function renderFinanceReport(period = financePeriod, focus = 'all') {
+function moveIsoDate(value, { days = 0, months = 0 } = {}) {
+  const dateValue = new Date(`${value}T00:00:00Z`);
+  if (months) dateValue.setUTCMonth(dateValue.getUTCMonth() + months);
+  if (days) dateValue.setUTCDate(dateValue.getUTCDate() + days);
+  return dateValue.toISOString().slice(0, 10);
+}
+function periodRange(period) {
+  const today = bishkekIsoDate();
+  const current = new Date(`${today}T00:00:00Z`);
+  const monthStart = `${current.getUTCFullYear()}-${String(current.getUTCMonth() + 1).padStart(2, '0')}-01`;
+  if (period === 'week') return { from:moveIsoDate(today, { days:-6 }), to:today };
+  if (period === 'previous_month') { const previous = moveIsoDate(monthStart, { months:-1 }); return { from:previous.slice(0, 8) + '01', to:moveIsoDate(monthStart, { days:-1 }) }; }
+  if (period === 'quarter') { const quarterMonth = Math.floor(current.getUTCMonth() / 3) * 3; return { from:`${current.getUTCFullYear()}-${String(quarterMonth + 1).padStart(2, '0')}-01`, to:today }; }
+  if (period === 'half_year') return { from:moveIsoDate(monthStart, { months:-5 }), to:today };
+  if (period === 'year') return { from:`${current.getUTCFullYear()}-01-01`, to:today };
+  return { from:monthStart, to:today };
+}
+async function financeApi(from, to) {
+  const response = await fetch(`/api/manager?finance=1&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&refresh=${Date.now()}`, { credentials:'same-origin', cache:'no-store' });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error || 'Не удалось подготовить финансовый отчёт.');
+  return data;
+}
+function renderFinanceReport(entries = financeEntries, period = financePeriod, focus = financeFocus) {
   financePeriod = period;
-  const rows = financePayments(period);
-  const selected = focus === 'revenue' ? rows.filter(({ payment, order }) => rentalIncomeFromPayment(payment, order) > 0) : focus === 'deposits' ? rows.filter(({ payment, order }) => depositFromPayment(payment, order) > 0) : rows;
-  const revenue = selected.reduce((sum, { payment, order }) => sum + rentalIncomeFromPayment(payment, order), 0);
-  const deposits = selected.reduce((sum, { payment, order }) => sum + depositFromPayment(payment, order), 0);
+  financeFocus = focus;
+  const selected = focus === 'revenue' ? entries.filter(entry => Number(entry.rental_amount || 0) > 0) : focus === 'deposits' ? entries.filter(entry => Number(entry.deposit_amount || 0) > 0) : entries;
+  const revenue = selected.reduce((sum, entry) => sum + Number(entry.rental_amount || 0), 0);
+  const deposits = selected.reduce((sum, entry) => sum + Number(entry.deposit_amount || 0), 0);
   const title = focus === 'revenue' ? 'Поступления от аренды' : focus === 'deposits' ? 'Поступления залогов' : 'Все подтверждённые поступления';
   const titleEl = document.getElementById('manager-finance-title');
   if (titleEl) titleEl.textContent = title;
   financePanel?.querySelectorAll('[data-finance-period]').forEach(button => button.classList.toggle('is-active', button.dataset.financePeriod === period));
   if (financeSummary) financeSummary.innerHTML = `<article><span>Операций</span><strong>${selected.length}</strong></article><article><span>Выручка от аренды</span><strong>${revenue.toLocaleString('ru-RU')} сом</strong></article><article><span>Залоговые средства</span><strong>${deposits.toLocaleString('ru-RU')} сом</strong></article>`;
-  if (financeList) financeList.innerHTML = selected.length ? selected.map(({ payment, order, paidAt }) => {
-    const rental = rentalIncomeFromPayment(payment, order);
-    const deposit = depositFromPayment(payment, order);
-    const details = [`Аренда ${rental.toLocaleString('ru-RU')} сом`, deposit ? `залог ${deposit.toLocaleString('ru-RU')} сом` : '', bishkekMoment(paidAt)].filter(Boolean).join(' · ');
-    return `<article class="manager-finance-row"><div><strong>${escape(order.laptop_title || 'Ноутбук Rentop')} · заявка ${escape(String(order.id).slice(0, 8).toUpperCase())}</strong><span>${escape(order.customer_name || 'Клиент')} · ${escape(order.customer_phone || 'номер не указан')}<br>${escape(details)}</span></div><b>${Number(payment.amount || 0).toLocaleString('ru-RU')} сом</b></article>`;
+  if (financeList) financeList.innerHTML = selected.length ? selected.map(entry => {
+    const details = [`Аренда ${Number(entry.rental_amount || 0).toLocaleString('ru-RU')} сом`, Number(entry.deposit_amount || 0) ? `залог ${Number(entry.deposit_amount).toLocaleString('ru-RU')} сом` : '', Number(entry.delivery_amount || 0) ? `доставка ${Number(entry.delivery_amount).toLocaleString('ru-RU')} сом` : '', bishkekMoment(entry.paid_at)].filter(Boolean).join(' · ');
+    return `<article class="manager-finance-row"><div><strong>${escape(entry.laptop_title || 'Ноутбук Rentop')} · заявка ${escape(entry.order_reference || '')}</strong><span>${escape(entry.customer_name || 'Клиент')} · ${escape(entry.customer_phone || 'номер не указан')}<br>${escape(details)}</span></div><b>${Number(entry.amount || 0).toLocaleString('ru-RU')} сом</b></article>`;
   }).join('') : '<p class="manager-empty">Подтверждённых поступлений за этот период нет.</p>';
 }
-function openFinanceReport(focus = 'all') {
+async function loadFinanceReport(period = financePeriod, focus = financeFocus, customRange = null) {
+  const range = customRange || periodRange(period);
+  if (financeList) financeList.innerHTML = '<p class="manager-empty">Готовим финансовый отчёт…</p>';
+  try {
+    const report = await financeApi(range.from, range.to);
+    financeEntries = Array.isArray(report.entries) ? report.entries : [];
+    if (financeFromInput) financeFromInput.value = report.from || range.from;
+    if (financeToInput) financeToInput.value = report.to || range.to;
+    renderFinanceReport(financeEntries, period, focus);
+  } catch (error) {
+    if (financeList) financeList.innerHTML = `<p class="manager-empty">${escape(error.message)}</p>`;
+  }
+}
+function downloadFinanceCsv() {
+  if (!financeEntries.length) { statusEl.textContent = 'За выбранный период нет подтверждённых поступлений для выгрузки.'; return; }
+  const csvCell = value => `"${String(value ?? '').replaceAll('"', '""')}"`;
+  const rows = [['Дата оплаты','Тип платежа','Заявка','Клиент','Телефон','Ноутбук','Начало аренды','Возврат','Аренда, сом','Залог, сом','Доставка, сом','Всего оплачено, сом'], ...financeEntries.map(entry => [bishkekMoment(entry.paid_at), entry.payment_purpose === 'extension' ? 'Продление' : entry.payment_purpose === 'balance' ? 'Доплата' : 'Аренда', entry.order_reference, entry.customer_name, entry.customer_phone, entry.laptop_title, entry.rental_start_date, entry.rental_end_date, entry.rental_amount, entry.deposit_amount, entry.delivery_amount, entry.amount])];
+  const blob = new Blob([`\uFEFF${rows.map(row => row.map(csvCell).join(';')).join('\r\n')}`], { type:'text/csv;charset=utf-8' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = `rentop-finance-${financeFromInput?.value || 'report'}-${financeToInput?.value || 'report'}.csv`;
+  document.body.append(link); link.click(); link.remove(); URL.revokeObjectURL(link.href);
+}
+async function openFinanceReport(focus = 'all') {
   setMobileNav(false);
   dashboard.hidden = true;
   if (catalogPanel) catalogPanel.hidden = true;
@@ -158,7 +197,8 @@ function openFinanceReport(focus = 'all') {
   if (b2bPanel) b2bPanel.hidden = true;
   if (helpPanel) helpPanel.hidden = true;
   if (financePanel) financePanel.hidden = false;
-  renderFinanceReport(financePeriod, focus);
+  if (financeCustomForm) financeCustomForm.hidden = financePeriod !== 'custom';
+  await loadFinanceReport(financePeriod, focus);
 }
 
 function isCompactManagerViewport() {
@@ -648,7 +688,7 @@ function hasManagerDraft() {
   // a manager is actively typing or selecting a value.
   return Boolean(document.activeElement?.matches('.manager-order textarea, .manager-order input, .manager-order select'));
 }
-async function load(silent = false, include = '') { if (activeLoad) return activeLoad; const refreshLabel = refreshButton?.textContent; if (!silent) { statusEl.textContent = 'Обновляем заявки и статусы оплаты…'; if (refreshButton) { refreshButton.disabled = true; refreshButton.textContent = 'Обновляем…'; } } activeLoad = (async () => { try { const data = await api('GET', undefined, include); const incomingOrders = Array.isArray(data.orders) ? data.orders : null; if (!incomingOrders) throw new Error('Панель вернула неполные данные. Текущая очередь оставлена на экране.'); const keepVisibleQueue = orders.length > 0 && incomingOrders.length === 0; if (!keepVisibleQueue) orders = incomingOrders; rentableLaptops = Array.isArray(data.rentableLaptops) ? data.rentableLaptops : rentableLaptops; managerPromos = Array.isArray(data.promos) ? data.promos : managerPromos; b2bLeads = Array.isArray(data.b2bLeads) ? data.b2bLeads : b2bLeads; isChiefAdmin = Boolean(data.isChiefAdmin); if (catalogOpenButton) catalogOpenButton.hidden = !isChiefAdmin; if (sidebarCatalogButton) sidebarCatalogButton.hidden = !isChiefAdmin; gate.hidden = true; if (!catalogPanel.hidden || !promoPanel?.hidden) { renderPromoManager(); } else if (!b2bPanel?.hidden) { renderB2BManager(); } else if (!helpPanel?.hidden) { /* keep the manager guide visible */ } else if (!financePanel?.hidden) { renderFinanceReport(financePeriod); } else dashboard.hidden = false; const stamp = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date()); statusEl.textContent = keepVisibleQueue ? `Связь с базой нестабильна: пустой ответ не применён. Показана последняя очередь · ${stamp}` : `${silent ? 'Синхронизировано' : 'Обновлено'}: ${stamp}`; render(); } catch (error) { if (error.status === 401) { dashboard.hidden = true; if (catalogOpenButton) catalogOpenButton.hidden = true; if (sidebarCatalogButton) sidebarCatalogButton.hidden = true; gate.hidden = false; statusEl.textContent = ''; return; } if (orders.length) { dashboard.hidden = false; gate.hidden = true; if (!silent) statusEl.textContent = `Не удалось обновить данные. Показана последняя очередь: ${error.message}`; return; } dashboard.hidden = true; gate.hidden = true; if (!silent) statusEl.textContent = error.message; } finally { if (!silent && refreshButton) { refreshButton.disabled = false; refreshButton.textContent = refreshLabel || 'Обновить'; } activeLoad = null; } })(); return activeLoad; }
+async function load(silent = false, include = '') { if (activeLoad) return activeLoad; const refreshLabel = refreshButton?.textContent; if (!silent) { statusEl.textContent = 'Обновляем заявки и статусы оплаты…'; if (refreshButton) { refreshButton.disabled = true; refreshButton.textContent = 'Обновляем…'; } } activeLoad = (async () => { try { const data = await api('GET', undefined, include); const incomingOrders = Array.isArray(data.orders) ? data.orders : null; if (!incomingOrders) throw new Error('Панель вернула неполные данные. Текущая очередь оставлена на экране.'); const keepVisibleQueue = orders.length > 0 && incomingOrders.length === 0; if (!keepVisibleQueue) orders = incomingOrders; rentableLaptops = Array.isArray(data.rentableLaptops) ? data.rentableLaptops : rentableLaptops; managerPromos = Array.isArray(data.promos) ? data.promos : managerPromos; b2bLeads = Array.isArray(data.b2bLeads) ? data.b2bLeads : b2bLeads; isChiefAdmin = Boolean(data.isChiefAdmin); if (catalogOpenButton) catalogOpenButton.hidden = !isChiefAdmin; if (sidebarCatalogButton) sidebarCatalogButton.hidden = !isChiefAdmin; gate.hidden = true; if (!catalogPanel.hidden || !promoPanel?.hidden) { renderPromoManager(); } else if (!b2bPanel?.hidden) { renderB2BManager(); } else if (!helpPanel?.hidden) { /* keep the manager guide visible */ } else if (!financePanel?.hidden) { renderFinanceReport(); } else dashboard.hidden = false; const stamp = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date()); statusEl.textContent = keepVisibleQueue ? `Связь с базой нестабильна: пустой ответ не применён. Показана последняя очередь · ${stamp}` : `${silent ? 'Синхронизировано' : 'Обновлено'}: ${stamp}`; render(); } catch (error) { if (error.status === 401) { dashboard.hidden = true; if (catalogOpenButton) catalogOpenButton.hidden = true; if (sidebarCatalogButton) sidebarCatalogButton.hidden = true; gate.hidden = false; statusEl.textContent = ''; return; } if (orders.length) { dashboard.hidden = false; gate.hidden = true; if (!silent) statusEl.textContent = `Не удалось обновить данные. Показана последняя очередь: ${error.message}`; return; } dashboard.hidden = true; gate.hidden = true; if (!silent) statusEl.textContent = error.message; } finally { if (!silent && refreshButton) { refreshButton.disabled = false; refreshButton.textContent = refreshLabel || 'Обновить'; } activeLoad = null; } })(); return activeLoad; }
 function setMobileNav(open) {
   const wasOpen = document.body.classList.contains('manager-mobile-nav-open');
   if (open && !wasOpen) {
@@ -1259,7 +1299,28 @@ helpOpenButton?.addEventListener('click', () => {
 helpCloseButton?.addEventListener('click', () => { if (helpPanel) helpPanel.hidden = true; dashboard.hidden = false; render(); });
 financeOpenButton?.addEventListener('click', () => openFinanceReport());
 financeCloseButton?.addEventListener('click', () => { if (financePanel) financePanel.hidden = true; dashboard.hidden = false; render(); });
-financePanel?.addEventListener('click', event => { const button = event.target.closest('[data-finance-period]'); if (button) renderFinanceReport(button.dataset.financePeriod); });
+financePanel?.addEventListener('click', event => {
+  const button = event.target.closest('[data-finance-period]');
+  if (!button) return;
+  const period = button.dataset.financePeriod;
+  if (period === 'custom') {
+    financePeriod = 'custom';
+    if (financeCustomForm) financeCustomForm.hidden = false;
+    if (financeFromInput && !financeFromInput.value) financeFromInput.value = periodRange('month').from;
+    if (financeToInput && !financeToInput.value) financeToInput.value = bishkekIsoDate();
+    return;
+  }
+  if (financeCustomForm) financeCustomForm.hidden = true;
+  loadFinanceReport(period, financeFocus);
+});
+financeCustomForm?.addEventListener('submit', event => {
+  event.preventDefault();
+  const from = financeFromInput?.value || '';
+  const to = financeToInput?.value || '';
+  if (!from || !to || from > to) { statusEl.textContent = 'Выберите корректные даты отчёта: дата «с» не может быть позже даты «по».'; return; }
+  loadFinanceReport('custom', financeFocus, { from, to });
+});
+financeExportButton?.addEventListener('click', downloadFinanceCsv);
 b2bList?.addEventListener('click', async event => {
   const button = event.target.closest('[data-save-b2b]');
   if (!button) return;
