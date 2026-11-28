@@ -623,6 +623,7 @@ clearTestOrdersButton?.addEventListener('click', async () => {
     if (deleted.has(String(selectedOrderId || ''))) selectedOrderId = '';
     const skipped = Number(result.skippedCount || 0);
     statusEl.textContent = `${result.message}${skipped ? ` Активных/выданных пропущено: ${skipped}.` : ''}`;
+    render();
     await load(true);
   } catch (error) { statusEl.textContent = error.message; }
   finally { clearTestOrdersButton.disabled = false; clearTestOrdersButton.textContent = original; }
