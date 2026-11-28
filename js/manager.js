@@ -78,6 +78,7 @@ let replacementPickerState = { orderId:'', filter:'all', query:'', selectedId:''
 let financePeriod = 'month';
 let financeFocus = 'all';
 let financeEntries = [];
+const financeCache = new Map();
 
 const escape = value => String(value || '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#039;' }[char]));
 const date = value => value ? new Intl.DateTimeFormat('ru-RU', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' }).format(new Date(value)) : '—';
@@ -168,10 +169,20 @@ function renderFinanceReport(entries = financeEntries, period = financePeriod, f
 }
 async function loadFinanceReport(period = financePeriod, focus = financeFocus, customRange = null) {
   const range = customRange || periodRange(period);
+  const cacheKey = `${range.from}:${range.to}`;
+  const cached = financeCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 45_000) {
+    financeEntries = cached.entries;
+    if (financeFromInput) financeFromInput.value = range.from;
+    if (financeToInput) financeToInput.value = range.to;
+    renderFinanceReport(financeEntries, period, focus);
+    return;
+  }
   if (financeList) financeList.innerHTML = '<p class="manager-empty">Готовим финансовый отчёт…</p>';
   try {
     const report = await financeApi(range.from, range.to);
     financeEntries = Array.isArray(report.entries) ? report.entries : [];
+    financeCache.set(cacheKey, { at:Date.now(), entries:financeEntries });
     if (financeFromInput) financeFromInput.value = report.from || range.from;
     if (financeToInput) financeToInput.value = report.to || range.to;
     renderFinanceReport(financeEntries, period, focus);
