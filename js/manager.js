@@ -97,6 +97,7 @@ const paymentIsInCurrentMonth = payment => {
   const now = new Date();
   return !Number.isNaN(paidAt.getTime()) && paidAt.getFullYear() === now.getFullYear() && paidAt.getMonth() === now.getMonth();
 };
+const bishkekMoment = value => value ? new Intl.DateTimeFormat('ru-RU', { timeZone:'Asia/Bishkek', day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit' }).format(new Date(value)) : '—';
 const statusLabel = status => ({ draft:'Черновик — ждём документы', pending_review:'Проверка документов', awaiting_payment:'Ожидает оплаты', payment_review:'Проверка оплаты', reserved:'Забронировано · ждём доплату', confirmed:'Оплата подтверждена', awaiting_archa_reservation:'Резервируем ячейку', awaiting_locker_loading:'Ожидает закладки', awaiting_pickup:'Готово к получению', issued:'Ожидаем подтверждение', in_use:'Активна', return_requested:'Возврат', awaiting_return_reservation:'Резервируем возврат', awaiting_return_dropoff:'Ожидаем возврат в ячейку', awaiting_return_collection:'Ожидаем физический возврат', returned:'Проверка возврата', completed:'Завершена', cancelled:'Отменена', rejected:'Отклонена', incident:'Инцидент — требуется решение' }[status] || status || 'Новая');
 // A draft remains visually new until a manager starts processing it. Time
 // must not silently make an unhandled customer request look less important.
@@ -165,6 +166,10 @@ async function api(method = 'GET', payload, include = '') {
       if (attempt + 1 < attempts) await new Promise(resolve => window.setTimeout(resolve, 350));
     } catch (error) {
       if (error.name === 'AbortError') throw new Error('Панель не ответила за 18 секунд. Очередь сохранена на экране — повторите обновление позже.');
+      if (method === 'GET' && attempt + 1 < attempts && /failed to fetch|networkerror|network request failed/i.test(String(error.message || error))) {
+        await new Promise(resolve => window.setTimeout(resolve, 650));
+        continue;
+      }
       throw error;
     } finally {
       window.clearTimeout(timeout);
@@ -486,7 +491,9 @@ function render() {
         : '';
     const paymentMismatch = ['confirmed','awaiting_pickup','issued','in_use'].includes(order.status) && order.payment?.status === 'awaiting_payment' ? '<p class="manager-payment-warning">Банк ещё не подтвердил этот QR. Не выдавайте ноутбук: статус заявки был изменён вручную, а оплата не зафиксирована webhook-ом.</p>' : '';
     const manualPaymentAction = hasActivePayment ? `<button class="secondary manager-payment-manual" data-manual-payment="${order.id}">Подтвердить оплату вручную</button>` : '';
-    const paymentState = order.payment ? `<section class="manager-section"><h3>Оплата Bakai</h3><div class="manager-request">${escape(order.payment.status)} · ${Number(order.payment.amount || 0).toLocaleString('ru-RU')} сом · ${escape(order.payment.operation_id || '')}${hasActivePayment ? `<button class="danger manager-payment-revoke" data-revoke-payment="${order.id}">Отозвать QR</button>` : ''}</div>${hasActivePayment ? '<p class="manager-payment-warning">Используйте ручное подтверждение только после проверки поступления в Bakai Business. Отзыв уберёт QR из кабинета Rentop, но не отменяет его в Банке.</p>' : ''}${paymentMismatch}</section>` : '';
+    const exactReturn = order.rental_ends_at ? `Вернуть до: <b>${escape(bishkekMoment(order.rental_ends_at))}</b> (Бишкек).` : 'Точное время возврата появится после фактического подтверждения получения клиентом.';
+    const managerReceipt = order.payment?.status === 'paid' ? `<div class="manager-request"><strong>Квитанция Rentop</strong><br>Аренда: <b>${rentalIncomeFromPayment(order.payment, order).toLocaleString('ru-RU')} сом</b> · Залог: <b>${depositFromPayment(order.payment, order).toLocaleString('ru-RU')} сом</b><br>Оплачено: <b>${Number(order.payment.amount || 0).toLocaleString('ru-RU')} сом</b><br>${exactReturn}</div>` : '';
+    const paymentState = order.payment ? `<section class="manager-section"><h3>Оплата Bakai</h3><div class="manager-request">${escape(order.payment.status)} · ${Number(order.payment.amount || 0).toLocaleString('ru-RU')} сом · ${escape(order.payment.operation_id || '')}${hasActivePayment ? `<button class="danger manager-payment-revoke" data-revoke-payment="${order.id}">Отозвать QR</button>` : ''}</div>${managerReceipt}${hasActivePayment ? '<p class="manager-payment-warning">Используйте ручное подтверждение только после проверки поступления в Bakai Business. Отзыв уберёт QR из кабинета Rentop, но не отменяет его в Банке.</p>' : ''}${paymentMismatch}</section>` : '';
     const extensionRequest = order.requests.find(request => ['extension','replacement'].includes(request.kind) && ['open','in_progress'].includes(request.status));
     const extensionPayment = (order.payments || []).find(payment => payment.purpose === 'extension' && extensionRequest && payment.request_id === extensionRequest.id && ['awaiting_payment','paid'].includes(payment.status));
     const replacementInfo = extensionRequest?.kind === 'replacement' ? `<br><strong>Замена:</strong> ${escape(extensionRequest.replacement_note || 'выбранная клиентом модель')} · разница ${Number(extensionRequest.replacement_difference || 0) >= 0 ? '+' : ''}${Number(extensionRequest.replacement_difference || 0).toLocaleString('ru-RU')} сом` : '';
