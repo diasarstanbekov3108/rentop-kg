@@ -566,7 +566,6 @@ export default async function handler(request, response) {
       if (!isChiefAdmin) return reply(response, 403, { error:'Помечать тестовые заявки может только главный администратор.' });
       const order = await database.getOrder(String(payload.orderId || ''));
       if (!order) return reply(response, 404, { error:'Заявка не найдена.' });
-      if (['awaiting_pickup','issued','in_use','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned'].includes(order.status)) return reply(response, 409, { error:'Нельзя пометить как тестовую заявку с выданным или активным ноутбуком.' });
       const alreadyMarked = await database.hasOrderEvent(order.id, 'chief_admin_marked_test_order_from_web');
       if (!alreadyMarked) await database.createEvent({ order_id:order.id, event_type:'chief_admin_marked_test_order_from_web', actor_type:'chief_admin', metadata:{ manager_phone:session.phone } });
       return reply(response, 200, { ok:true, message:'Заявка помечена как тестовая. Теперь её можно удалить отдельным действием.' });
@@ -589,7 +588,6 @@ export default async function handler(request, response) {
       if (String(payload.confirmation || '').trim().toUpperCase() !== expectedReference) return reply(response, 400, { error:`Для удаления введите номер заявки: ${expectedReference}` });
       const markedTest = await database.hasOrderEvent(order.id, 'chief_admin_marked_test_order_from_web');
       if (!markedTest) return reply(response, 409, { error:'Сначала явно пометьте эту заявку как тестовую.' });
-      if (['awaiting_pickup','issued','in_use','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned'].includes(order.status)) return reply(response, 409, { error:'Нельзя удалить заявку с выданным или активным ноутбуком.' });
       const documents = await database.listOrderDocuments(order.id);
       await Promise.all(documents.map(document => document.storage_path ? database.deleteDocumentFile(document.storage_path).catch(error => console.error('Test document storage cleanup failed:', error.message)) : Promise.resolve()));
       await database.deleteOrder(order.id);
@@ -606,9 +604,7 @@ export default async function handler(request, response) {
       const orderIds = phoneOrders.map(order => order.id);
       const testEvents = await database.listOrdersWithEvent(orderIds, 'chief_admin_marked_test_order_from_web');
       const testIds = new Set(testEvents.map(event => String(event.order_id)));
-      const protectedStatuses = new Set(['awaiting_pickup','issued','in_use','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned']);
-      const removable = phoneOrders.filter(order => testIds.has(String(order.id)) && !protectedStatuses.has(order.status));
-      const skipped = phoneOrders.filter(order => testIds.has(String(order.id)) && protectedStatuses.has(order.status));
+      const removable = phoneOrders.filter(order => testIds.has(String(order.id)));
       await mapWithConcurrency(removable, 3, async order => {
         const documents = await database.listOrderDocuments(order.id);
         await Promise.all(documents.map(document => document.storage_path ? database.deleteDocumentFile(document.storage_path).catch(error => console.error('Bulk test document storage cleanup failed:', error.message)) : Promise.resolve()));
@@ -617,7 +613,7 @@ export default async function handler(request, response) {
       return reply(response, 200, {
         ok:true,
         deletedOrderIds:removable.map(order => order.id),
-        skippedCount:skipped.length,
+        skippedCount:0,
         message:removable.length ? `Удалено тестовых заявок: ${removable.length}.` : 'Помеченных тестовых заявок для удаления не найдено.'
       });
     }

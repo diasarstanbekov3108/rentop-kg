@@ -86,6 +86,12 @@ const rentalIncomeFromPayment = (payment, order) => {
   const delivery = Number(breakdown.delivery_fee || 0);
   return Math.max(0, amount ? amount - deposit - delivery : Number(order?.total_amount || 0));
 };
+const depositFromPayment = (payment, order) => {
+  if (payment?.purpose === 'extension' || payment?.purpose === 'reservation') return 0;
+  const statedDeposit = Number(paymentBreakdown(payment).deposit_amount);
+  if (Number.isFinite(statedDeposit) && statedDeposit >= 0) return statedDeposit;
+  return Number(order?.deposit_amount || 0);
+};
 const paymentIsInCurrentMonth = payment => {
   const paidAt = new Date(payment?.paid_at || payment?.updated_at || payment?.created_at || 0);
   const now = new Date();
@@ -424,7 +430,8 @@ function render() {
     if (!paidInvoices.has(key)) paidInvoices.set(key, { payment, order });
   }));
   const revenue = [...paidInvoices.values()].reduce((sum, { payment, order }) => sum + rentalIncomeFromPayment(payment, order), 0);
-  statsEl.innerHTML = [[orders.length,'Всего заявок','all'],[fresh,'В работе','new'],[pendingDocs,'Документы на проверке','documents'],[active,'Активные аренды','active'],[`${revenue.toLocaleString('ru-RU')} сом`,'Выручка (месяц)','all']].map(([value,label,key]) => `<button class="manager-stat ${filter === key ? 'is-active' : ''}" type="button" data-filter="${key}"><span>${label}</span><strong>${value}</strong></button>`).join('');
+  const deposits = [...paidInvoices.values()].reduce((sum, { payment, order }) => sum + depositFromPayment(payment, order), 0);
+  statsEl.innerHTML = [[orders.length,'Всего заявок','all'],[fresh,'В работе','new'],[pendingDocs,'Документы на проверке','documents'],[active,'Активные аренды','active'],[`${revenue.toLocaleString('ru-RU')} сом`,'Выручка (месяц)','all'],[`${deposits.toLocaleString('ru-RU')} сом`,'Залоговые средства','all']].map(([value,label,key]) => `<button class="manager-stat ${filter === key ? 'is-active' : ''}" type="button" data-filter="${key}"><span>${label}</span><strong>${value}</strong></button>`).join('');
   if (returnAlert) {
     const newest = returns[0];
     returnAlert.hidden = !newest;
@@ -519,7 +526,7 @@ function render() {
     const incidentTools = order.status === 'incident' ? `${order.replacement_exchange_status === 'awaiting_exchange' ? '<p class="manager-request">Замена уже согласуется. Сначала подтвердите физическую передачу выше, затем закройте инцидент.</p>' : `<div class="manager-payment-create"><label>Равная или более дорогая модель<select data-incident-replacement-laptop><option value="">Выберите модель</option>${incidentCandidates.map(laptop => `<option value="${Number(laptop.id)}">${escape(laptop.title)} · ${Number(laptop.daily_rate || 0).toLocaleString('ru-RU')} сом/день</option>`).join('')}</select></label><label>Ответственность<select data-incident-fault-party><option value="rentop">Вина Rentop — замена без доплаты</option><option value="customer">Вина клиента — условия согласует менеджер</option></select></label><label>Передача<select data-incident-method><option value="rentop_courier">Курьер Rentop</option><option value="arca_locker">ARCHA POINT</option><option value="customer_courier">Курьерская служба клиента</option><option value="self_delivery">Самопривоз</option></select></label><button class="secondary" data-admin-offer-incident-replacement="${order.id}">Предложить замену</button></div>`}<button class="secondary" data-admin-resolve-incident="${order.id}">Разрешить инцидент</button>` : '';
     const testTools = order.is_test
       ? `<button class="danger" data-delete-test-order="${order.id}" data-order-reference="${escape(String(order.id).slice(0, 8).toUpperCase())}">Удалить тестовую заявку</button><p class="manager-action-note">Тестовая заявка: удаление потребует повторно ввести её номер.</p>`
-      : `<button class="secondary" data-mark-test-order="${order.id}">Пометить как тестовую</button><p class="manager-action-note">Только для тренировочных заявок. Заявки с выданным ноутбуком пометить нельзя.</p>`;
+      : `<button class="secondary" data-mark-test-order="${order.id}">Пометить как тестовую</button><p class="manager-action-note">Только для тренировочных заявок. После отметки её можно удалить даже из активных.</p>`;
     const mayReplaceBeforePayment = ['draft','pending_review'].includes(order.status);
     const replacementLaptops = rentableLaptops.filter(laptop => String(laptop.id) !== String(order.laptop_id));
     const pricedReplacementLaptops = replacementLaptops.filter(laptop => Number(laptop.daily_rate || laptop.dailyRate || 0) > 0);
@@ -602,14 +609,15 @@ function setFilter(nextFilter) { if (!catalogPanel.hidden) catalogPanel.hidden =
 
 refreshButton?.addEventListener('click', () => load(false));
 clearTestOrdersButton?.addEventListener('click', async () => {
-  const phone = normalizePhone(window.prompt('Введите номер, для которого нужно удалить только помеченные тестовые заявки:', ''));
+  const phone = normalizePhone(window.prompt('Введите номер, для которого нужно удалить помеченные тестовые заявки:', ''));
   if (!phone) { statusEl.textContent = 'Введите номер в формате +996XXXXXXXXX.'; return; }
-  if (!window.confirm(`Удалить все помеченные тестовые заявки номера ${phone}? Реальные заявки не затрагиваются. Активные и выданные тестовые заявки будут пропущены.`)) return;
+  const confirmation = normalizePhone(window.prompt(`Будут удалены только заявки, уже помеченные как тестовые, включая активные. Повторно введите номер ${phone}:`, ''));
+  if (confirmation !== phone) { statusEl.textContent = 'Очистка отменена: номер подтверждения не совпал.'; return; }
   const original = clearTestOrdersButton.textContent;
   clearTestOrdersButton.disabled = true;
   clearTestOrdersButton.textContent = 'Очищаем…';
   try {
-    const result = await api('POST', { action:'delete_test_orders_by_phone', phone, confirmation:phone });
+    const result = await api('POST', { action:'delete_test_orders_by_phone', phone, confirmation });
     const deleted = new Set((result.deletedOrderIds || []).map(String));
     orders = orders.filter(order => !deleted.has(String(order.id)));
     if (deleted.has(String(selectedOrderId || ''))) selectedOrderId = '';
@@ -1031,7 +1039,7 @@ ordersEl.addEventListener('click', async event => {
     payload = { action:'admin_offer_incident_replacement', orderId:adminOfferIncidentReplacement.dataset.adminOfferIncidentReplacement, replacementLaptopId, faultParty, method, reason:'Замена по открытому инциденту' };
     successMessage = 'Модель зарезервирована для инцидента. Подтвердите физическую передачу после обмена.';
   } else if (markTestOrder) {
-    if (!window.confirm('Пометить эту заявку как тестовую? После этого её можно будет удалить. Не используйте для реального клиента.')) return;
+    if (!window.confirm('Пометить эту заявку как тестовую? После этого её можно будет удалить даже из активных. Не используйте для реального клиента.')) return;
     payload = { action:'mark_test_order', orderId:markTestOrder.dataset.markTestOrder };
     successMessage = 'Заявка помечена как тестовая.';
   } else if (deleteTestOrder) {
