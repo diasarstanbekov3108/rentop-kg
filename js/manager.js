@@ -70,6 +70,27 @@ let replacementPickerState = { orderId:'', filter:'all', query:'', selectedId:''
 const escape = value => String(value || '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#039;' }[char]));
 const date = value => value ? new Intl.DateTimeFormat('ru-RU', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' }).format(new Date(value)) : '—';
 const calendarDate = value => value ? new Intl.DateTimeFormat('ru-RU', { day:'numeric', month:'short', year:'numeric' }).format(new Date(String(value).includes('T') ? value : `${value}T00:00:00Z`)) : '—';
+const paymentBreakdown = payment => {
+  const raw = payment?.bank_payload;
+  let payload = raw;
+  if (typeof raw === 'string') { try { payload = JSON.parse(raw); } catch { payload = {}; } }
+  return payload?.breakdown && typeof payload.breakdown === 'object' ? payload.breakdown : {};
+};
+const rentalIncomeFromPayment = (payment, order) => {
+  if (payment?.purpose === 'extension') return Math.max(0, Number(payment.amount || 0));
+  const breakdown = paymentBreakdown(payment);
+  const statedRental = Number(breakdown.rental_amount);
+  if (Number.isFinite(statedRental) && statedRental >= 0) return statedRental;
+  const amount = Number(payment?.amount || 0);
+  const deposit = Number(breakdown.deposit_amount || 0);
+  const delivery = Number(breakdown.delivery_fee || 0);
+  return Math.max(0, amount ? amount - deposit - delivery : Number(order?.total_amount || 0));
+};
+const paymentIsInCurrentMonth = payment => {
+  const paidAt = new Date(payment?.paid_at || payment?.updated_at || payment?.created_at || 0);
+  const now = new Date();
+  return !Number.isNaN(paidAt.getTime()) && paidAt.getFullYear() === now.getFullYear() && paidAt.getMonth() === now.getMonth();
+};
 const statusLabel = status => ({ draft:'Черновик — ждём документы', pending_review:'Проверка документов', awaiting_payment:'Ожидает оплаты', payment_review:'Проверка оплаты', reserved:'Забронировано · ждём доплату', confirmed:'Оплата подтверждена', awaiting_archa_reservation:'Резервируем ячейку', awaiting_locker_loading:'Ожидает закладки', awaiting_pickup:'Готово к получению', issued:'Ожидаем подтверждение', in_use:'Активна', return_requested:'Возврат', awaiting_return_reservation:'Резервируем возврат', awaiting_return_dropoff:'Ожидаем возврат в ячейку', awaiting_return_collection:'Ожидаем физический возврат', returned:'Проверка возврата', completed:'Завершена', cancelled:'Отменена', rejected:'Отклонена', incident:'Инцидент — требуется решение' }[status] || status || 'Новая');
 // A draft remains visually new until a manager starts processing it. Time
 // must not silently make an unhandled customer request look less important.
@@ -396,9 +417,13 @@ function render() {
   // Test applications can deliberately go through a payment scenario, but
   // that is not income. Keep them visible to the founder for cleanup while
   // excluding them from the financial KPI immediately after marking.
-  const paidOrders = orders.filter(order => order.payment?.status === 'paid' && ['rental','balance'].includes(order.payment?.purpose || 'rental') && !order.is_test);
-  const revenue = paidOrders.reduce((sum, order) => sum + Number(order.total_amount || 0), 0);
-  const deposits = paidOrders.reduce((sum, order) => sum + Number(order.deposit_amount || 0), 0);
+  const paidInvoices = new Map();
+  orders.filter(order => !order.is_test).forEach(order => (order.payments || []).forEach(payment => {
+    if (payment?.status !== 'paid' || !['rental','balance','extension'].includes(payment?.purpose || 'rental') || !paymentIsInCurrentMonth(payment)) return;
+    const key = String(payment.id || payment.operation_id || `${order.id}:${payment.purpose}:${payment.amount}`);
+    if (!paidInvoices.has(key)) paidInvoices.set(key, { payment, order });
+  }));
+  const revenue = [...paidInvoices.values()].reduce((sum, { payment, order }) => sum + rentalIncomeFromPayment(payment, order), 0);
   statsEl.innerHTML = [[orders.length,'Всего заявок','all'],[fresh,'В работе','new'],[pendingDocs,'Документы на проверке','documents'],[active,'Активные аренды','active'],[`${revenue.toLocaleString('ru-RU')} сом`,'Выручка (месяц)','all']].map(([value,label,key]) => `<button class="manager-stat ${filter === key ? 'is-active' : ''}" type="button" data-filter="${key}"><span>${label}</span><strong>${value}</strong></button>`).join('');
   if (returnAlert) {
     const newest = returns[0];
