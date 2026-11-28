@@ -128,7 +128,8 @@ function archaMessage(order, laptop, mode = 'issue') {
   const location = mode === 'return' ? order.return_locker_address : order.locker_address;
   const title = mode === 'return' ? 'ВОЗВРАТ RENTOP.KG' : 'ВЫДАЧА RENTOP.KG';
   const asset = [laptop?.title || laptop?.name || '—', laptop?.serial_number ? `S/N ${laptop.serial_number}` : '', laptop?.inventory_code ? `Инв. ${laptop.inventory_code}` : ''].filter(Boolean).join(' · ');
-  return `${title}\nЗаявка: ${reference}\nФИО: ${order.customer_name || '—'}\nТелефон: ${order.customer_phone || '—'}\nПостамат: ${location || '—'}\nНоутбук: ${asset}\n${mode === 'return' ? 'Просим зарезервировать ячейку возврата и направить клиенту SMS-код доступа.' : `Срок аренды: ${order.rental_start_date || '—'} — ${order.rental_end_date || '—'}\nПросим зарезервировать ячейку и направить данные для закладки устройства.`}`;
+  if (mode === 'return') return `${title}\nЗаявка: ${reference}\nКлиент: ${order.customer_name || '—'}\nТелефон: ${order.customer_phone || '—'}\nПостамат возврата: ${location || '—'}\nНоутбук: ${asset}\n\nВ кабинете ARCHA POINT создайте C2P «Терминал → Адрес» для возврата на Rentop. Укажите терминал возврата, получателя и адрес Rentop. Придумайте свободный 6-значный штрихкод. После создания возьмите код открытия из «Дополнительно» и отправьте его клиенту. На терминале клиент выбирает «Оставить заказ», вводит этот код, помещает ноутбук, закрывает ячейку и завершает действие.`;
+  return `${title}\nЗаявка: ${reference}\nФИО: ${order.customer_name || '—'}\nТелефон: ${order.customer_phone || '—'}\nПостамат: ${location || '—'}\nНоутбук: ${asset}\nСрок аренды: ${order.rental_start_date || '—'} — ${order.rental_end_date || '—'}\n\nСоздайте B2C «Интернет-магазин → Постамат». Сумму оставьте пустой, укажите Rentop отправителем и придумайте свободный 6-значный штрихкод для закладки.`;
 }
 
 export default async function handler(request, response) {
@@ -765,7 +766,7 @@ export default async function handler(request, response) {
       if (!order) return reply(response, 404, { error:'Заявка не найдена.' });
       if (order.status === 'awaiting_locker_loading' || order.status === 'awaiting_pickup') return reply(response, 200, { ok:true, order, message:'Код закладки уже сохранён. Продолжайте со следующим этапом — фактической закладкой ноутбука.' });
       if (order.status !== 'awaiting_archa_reservation') return reply(response, 409, { error:'Для этой заявки сейчас не ожидается резервирование ячейки. Обновите панель: возможно, предыдущий клик уже сохранил этап.' });
-      if (loadingCode.length < 3) return reply(response, 400, { error:'Введите код закладки от ARCHA POINT.' });
+      if (!/^\d{6}$/.test(loadingCode)) return reply(response, 400, { error:'Укажите уникальный 6-значный штрихкод отправления из кабинета ARCHA POINT.' });
       const updated = await database.updateOrder(order.id, { status:'awaiting_locker_loading', locker_status:'reserved', locker_loading_code:loadingCode, locker_loading_reference:reference || null });
       await database.createEvent({ order_id:order.id, event_type:'manager_recorded_archa_reservation_from_web', actor_type:'manager', metadata:{ has_reference:Boolean(reference) } });
       return reply(response, 200, { ok:true, order:updated });
