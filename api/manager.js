@@ -134,7 +134,7 @@ export default async function handler(request, response) {
       const [orders, rentableLaptops, promos, b2bLeads] = await Promise.all([
         // Keep enough history that abandoned drafts cannot push live work out
         // of the default queue; the client renders drafts in their own tab.
-        database.listRecentOrders(40),
+        database.listRecentOrders(100),
         database.listRentableLaptops(),
         include.has('promos') ? database.listRecentPromos().catch(() => []) : Promise.resolve(null),
         include.has('b2b') ? database.listB2BLeads().catch(() => []) : Promise.resolve(null)

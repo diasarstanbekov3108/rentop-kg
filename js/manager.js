@@ -35,6 +35,11 @@ const b2bCloseButton = document.getElementById('manager-b2b-close');
 const helpPanel = document.getElementById('manager-help-panel');
 const helpOpenButton = document.querySelector('[data-open-help]');
 const helpCloseButton = document.getElementById('manager-help-close');
+const financePanel = document.getElementById('manager-finance-panel');
+const financeOpenButton = document.getElementById('manager-finance-open');
+const financeCloseButton = document.getElementById('manager-finance-close');
+const financeSummary = document.getElementById('manager-finance-summary');
+const financeList = document.getElementById('manager-finance-list');
 const mobileNavToggle = document.getElementById('manager-mobile-nav-toggle');
 const mobileNavClose = document.getElementById('manager-mobile-nav-close');
 const mobileNavBackdrop = document.getElementById('manager-mobile-nav-backdrop');
@@ -66,6 +71,7 @@ let selectedOrderId = '';
 const paymentDrafts = new Map();
 const replacementSelections = new Map();
 let replacementPickerState = { orderId:'', filter:'all', query:'', selectedId:'' };
+let financePeriod = 'month';
 
 const escape = value => String(value || '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#039;' }[char]));
 const date = value => value ? new Intl.DateTimeFormat('ru-RU', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' }).format(new Date(value)) : '—';
@@ -109,6 +115,51 @@ const nextAction = order => {
   if (order.status === 'pending_review') return { next:'awaiting_payment', label:'Подтвердить сверку и перейти к выставлению оплаты' };
   return null;
 };
+
+function financePayments(period = financePeriod) {
+  const now = new Date();
+  const start = new Date(now);
+  if (period === 'week') start.setDate(now.getDate() - 6);
+  else start.setDate(1);
+  start.setHours(0, 0, 0, 0);
+  const unique = new Map();
+  orders.filter(order => !order.is_test).forEach(order => (order.payments || []).forEach(payment => {
+    if (payment?.status !== 'paid' || !['rental','balance','extension'].includes(payment?.purpose || 'rental')) return;
+    const paidAt = new Date(payment.paid_at || payment.updated_at || payment.created_at || 0);
+    if (Number.isNaN(paidAt.getTime()) || paidAt < start || paidAt > now) return;
+    const key = String(payment.id || payment.operation_id || `${order.id}:${payment.purpose}:${payment.amount}`);
+    if (!unique.has(key)) unique.set(key, { payment, order, paidAt });
+  }));
+  return [...unique.values()].sort((left, right) => right.paidAt - left.paidAt);
+}
+function renderFinanceReport(period = financePeriod, focus = 'all') {
+  financePeriod = period;
+  const rows = financePayments(period);
+  const selected = focus === 'revenue' ? rows.filter(({ payment, order }) => rentalIncomeFromPayment(payment, order) > 0) : focus === 'deposits' ? rows.filter(({ payment, order }) => depositFromPayment(payment, order) > 0) : rows;
+  const revenue = selected.reduce((sum, { payment, order }) => sum + rentalIncomeFromPayment(payment, order), 0);
+  const deposits = selected.reduce((sum, { payment, order }) => sum + depositFromPayment(payment, order), 0);
+  const title = focus === 'revenue' ? 'Поступления от аренды' : focus === 'deposits' ? 'Поступления залогов' : 'Все подтверждённые поступления';
+  const titleEl = document.getElementById('manager-finance-title');
+  if (titleEl) titleEl.textContent = title;
+  financePanel?.querySelectorAll('[data-finance-period]').forEach(button => button.classList.toggle('is-active', button.dataset.financePeriod === period));
+  if (financeSummary) financeSummary.innerHTML = `<article><span>Операций</span><strong>${selected.length}</strong></article><article><span>Выручка от аренды</span><strong>${revenue.toLocaleString('ru-RU')} сом</strong></article><article><span>Залоговые средства</span><strong>${deposits.toLocaleString('ru-RU')} сом</strong></article>`;
+  if (financeList) financeList.innerHTML = selected.length ? selected.map(({ payment, order, paidAt }) => {
+    const rental = rentalIncomeFromPayment(payment, order);
+    const deposit = depositFromPayment(payment, order);
+    const details = [`Аренда ${rental.toLocaleString('ru-RU')} сом`, deposit ? `залог ${deposit.toLocaleString('ru-RU')} сом` : '', bishkekMoment(paidAt)].filter(Boolean).join(' · ');
+    return `<article class="manager-finance-row"><div><strong>${escape(order.laptop_title || 'Ноутбук Rentop')} · заявка ${escape(String(order.id).slice(0, 8).toUpperCase())}</strong><span>${escape(order.customer_name || 'Клиент')} · ${escape(order.customer_phone || 'номер не указан')}<br>${escape(details)}</span></div><b>${Number(payment.amount || 0).toLocaleString('ru-RU')} сом</b></article>`;
+  }).join('') : '<p class="manager-empty">Подтверждённых поступлений за этот период нет.</p>';
+}
+function openFinanceReport(focus = 'all') {
+  setMobileNav(false);
+  dashboard.hidden = true;
+  if (catalogPanel) catalogPanel.hidden = true;
+  if (promoPanel) promoPanel.hidden = true;
+  if (b2bPanel) b2bPanel.hidden = true;
+  if (helpPanel) helpPanel.hidden = true;
+  if (financePanel) financePanel.hidden = false;
+  renderFinanceReport(financePeriod, focus);
+}
 
 function isCompactManagerViewport() {
   return window.matchMedia('(max-width: 760px)').matches;
@@ -436,7 +487,8 @@ function render() {
   }));
   const revenue = [...paidInvoices.values()].reduce((sum, { payment, order }) => sum + rentalIncomeFromPayment(payment, order), 0);
   const deposits = [...paidInvoices.values()].reduce((sum, { payment, order }) => sum + depositFromPayment(payment, order), 0);
-  statsEl.innerHTML = [[orders.length,'Всего заявок','all'],[fresh,'В работе','new'],[pendingDocs,'Документы на проверке','documents'],[active,'Активные аренды','active'],[`${revenue.toLocaleString('ru-RU')} сом`,'Выручка (месяц)','all'],[`${deposits.toLocaleString('ru-RU')} сом`,'Залоговые средства','all']].map(([value,label,key]) => `<button class="manager-stat ${filter === key ? 'is-active' : ''}" type="button" data-filter="${key}"><span>${label}</span><strong>${value}</strong></button>`).join('');
+  const stats = [[orders.length,'Всего заявок','all',''],[fresh,'В работе','new',''],[pendingDocs,'Документы на проверке','documents',''],[active,'Активные аренды','active',''],[`${revenue.toLocaleString('ru-RU')} сом`,'Выручка (месяц)','all','revenue'],[`${deposits.toLocaleString('ru-RU')} сом`,'Залоговые средства','all','deposits']];
+  statsEl.innerHTML = stats.map(([value,label,key,financeFocus]) => `<button class="manager-stat ${filter === key && !financeFocus ? 'is-active' : ''}" type="button" data-filter="${key}"${financeFocus ? ` data-finance-focus="${financeFocus}"` : ''}><span>${label}</span><strong>${value}</strong></button>`).join('');
   if (returnAlert) {
     const newest = returns[0];
     returnAlert.hidden = !newest;
@@ -596,7 +648,7 @@ function hasManagerDraft() {
   // a manager is actively typing or selecting a value.
   return Boolean(document.activeElement?.matches('.manager-order textarea, .manager-order input, .manager-order select'));
 }
-async function load(silent = false, include = '') { if (activeLoad) return activeLoad; const refreshLabel = refreshButton?.textContent; if (!silent) { statusEl.textContent = 'Обновляем заявки и статусы оплаты…'; if (refreshButton) { refreshButton.disabled = true; refreshButton.textContent = 'Обновляем…'; } } activeLoad = (async () => { try { const data = await api('GET', undefined, include); const incomingOrders = Array.isArray(data.orders) ? data.orders : null; if (!incomingOrders) throw new Error('Панель вернула неполные данные. Текущая очередь оставлена на экране.'); const keepVisibleQueue = orders.length > 0 && incomingOrders.length === 0; if (!keepVisibleQueue) orders = incomingOrders; rentableLaptops = Array.isArray(data.rentableLaptops) ? data.rentableLaptops : rentableLaptops; managerPromos = Array.isArray(data.promos) ? data.promos : managerPromos; b2bLeads = Array.isArray(data.b2bLeads) ? data.b2bLeads : b2bLeads; isChiefAdmin = Boolean(data.isChiefAdmin); if (catalogOpenButton) catalogOpenButton.hidden = !isChiefAdmin; if (sidebarCatalogButton) sidebarCatalogButton.hidden = !isChiefAdmin; gate.hidden = true; if (!catalogPanel.hidden || !promoPanel?.hidden) { renderPromoManager(); } else if (!b2bPanel?.hidden) { renderB2BManager(); } else if (helpPanel?.hidden) dashboard.hidden = false; const stamp = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date()); statusEl.textContent = keepVisibleQueue ? `Связь с базой нестабильна: пустой ответ не применён. Показана последняя очередь · ${stamp}` : `${silent ? 'Синхронизировано' : 'Обновлено'}: ${stamp}`; render(); } catch (error) { if (error.status === 401) { dashboard.hidden = true; if (catalogOpenButton) catalogOpenButton.hidden = true; if (sidebarCatalogButton) sidebarCatalogButton.hidden = true; gate.hidden = false; statusEl.textContent = ''; return; } if (orders.length) { dashboard.hidden = false; gate.hidden = true; if (!silent) statusEl.textContent = `Не удалось обновить данные. Показана последняя очередь: ${error.message}`; return; } dashboard.hidden = true; gate.hidden = true; if (!silent) statusEl.textContent = error.message; } finally { if (!silent && refreshButton) { refreshButton.disabled = false; refreshButton.textContent = refreshLabel || 'Обновить'; } activeLoad = null; } })(); return activeLoad; }
+async function load(silent = false, include = '') { if (activeLoad) return activeLoad; const refreshLabel = refreshButton?.textContent; if (!silent) { statusEl.textContent = 'Обновляем заявки и статусы оплаты…'; if (refreshButton) { refreshButton.disabled = true; refreshButton.textContent = 'Обновляем…'; } } activeLoad = (async () => { try { const data = await api('GET', undefined, include); const incomingOrders = Array.isArray(data.orders) ? data.orders : null; if (!incomingOrders) throw new Error('Панель вернула неполные данные. Текущая очередь оставлена на экране.'); const keepVisibleQueue = orders.length > 0 && incomingOrders.length === 0; if (!keepVisibleQueue) orders = incomingOrders; rentableLaptops = Array.isArray(data.rentableLaptops) ? data.rentableLaptops : rentableLaptops; managerPromos = Array.isArray(data.promos) ? data.promos : managerPromos; b2bLeads = Array.isArray(data.b2bLeads) ? data.b2bLeads : b2bLeads; isChiefAdmin = Boolean(data.isChiefAdmin); if (catalogOpenButton) catalogOpenButton.hidden = !isChiefAdmin; if (sidebarCatalogButton) sidebarCatalogButton.hidden = !isChiefAdmin; gate.hidden = true; if (!catalogPanel.hidden || !promoPanel?.hidden) { renderPromoManager(); } else if (!b2bPanel?.hidden) { renderB2BManager(); } else if (!helpPanel?.hidden) { /* keep the manager guide visible */ } else if (!financePanel?.hidden) { renderFinanceReport(financePeriod); } else dashboard.hidden = false; const stamp = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date()); statusEl.textContent = keepVisibleQueue ? `Связь с базой нестабильна: пустой ответ не применён. Показана последняя очередь · ${stamp}` : `${silent ? 'Синхронизировано' : 'Обновлено'}: ${stamp}`; render(); } catch (error) { if (error.status === 401) { dashboard.hidden = true; if (catalogOpenButton) catalogOpenButton.hidden = true; if (sidebarCatalogButton) sidebarCatalogButton.hidden = true; gate.hidden = false; statusEl.textContent = ''; return; } if (orders.length) { dashboard.hidden = false; gate.hidden = true; if (!silent) statusEl.textContent = `Не удалось обновить данные. Показана последняя очередь: ${error.message}`; return; } dashboard.hidden = true; gate.hidden = true; if (!silent) statusEl.textContent = error.message; } finally { if (!silent && refreshButton) { refreshButton.disabled = false; refreshButton.textContent = refreshLabel || 'Обновить'; } activeLoad = null; } })(); return activeLoad; }
 function setMobileNav(open) {
   const wasOpen = document.body.classList.contains('manager-mobile-nav-open');
   if (open && !wasOpen) {
@@ -612,7 +664,7 @@ function setMobileNav(open) {
     window.scrollTo({ top:mobileNavScrollY, behavior:'auto' });
   }
 }
-function setFilter(nextFilter) { if (!catalogPanel.hidden) catalogPanel.hidden = true; if (promoPanel && !promoPanel.hidden) promoPanel.hidden = true; if (b2bPanel && !b2bPanel.hidden) b2bPanel.hidden = true; if (helpPanel && !helpPanel.hidden) helpPanel.hidden = true; dashboard.hidden = false; filter = nextFilter; setMobileNav(false); document.querySelectorAll('[data-filter]').forEach(item => item.classList.toggle('is-active', item.dataset.filter === filter)); render(); }
+function setFilter(nextFilter) { if (!catalogPanel.hidden) catalogPanel.hidden = true; if (promoPanel && !promoPanel.hidden) promoPanel.hidden = true; if (b2bPanel && !b2bPanel.hidden) b2bPanel.hidden = true; if (helpPanel && !helpPanel.hidden) helpPanel.hidden = true; if (financePanel && !financePanel.hidden) financePanel.hidden = true; dashboard.hidden = false; filter = nextFilter; setMobileNav(false); document.querySelectorAll('[data-filter]').forEach(item => item.classList.toggle('is-active', item.dataset.filter === filter)); render(); }
 
 refreshButton?.addEventListener('click', () => load(false));
 clearTestOrdersButton?.addEventListener('click', async () => {
@@ -707,7 +759,7 @@ document.addEventListener('touchmove', event => {
   if (document.body.classList.contains('manager-mobile-nav-open') && !managerSidebar?.contains(event.target)) event.preventDefault();
 }, { passive:false });
 document.querySelector('.manager-sidebar-nav')?.addEventListener('click', event => { const button = event.target.closest('[data-filter]'); if (button) setFilter(button.dataset.filter); const dashboardButton = event.target.closest('[data-open-dashboard]'); if (dashboardButton) setFilter('all'); });
-statsEl.addEventListener('click', event => { const button = event.target.closest('[data-filter]'); if (button) setFilter(button.dataset.filter); });
+statsEl.addEventListener('click', event => { const button = event.target.closest('[data-filter]'); if (!button) return; if (button.dataset.financeFocus) { openFinanceReport(button.dataset.financeFocus); return; } setFilter(button.dataset.filter); });
 returnAlert?.addEventListener('click', () => { setFilter('returns'); document.querySelector('.manager-toolbar')?.scrollIntoView({ behavior:'smooth', block:'start' }); });
 searchInput?.addEventListener('input', render);
 function updatePaymentDraft(form) {
@@ -1200,10 +1252,14 @@ helpOpenButton?.addEventListener('click', () => {
   if (catalogPanel) catalogPanel.hidden = true;
   if (promoPanel) promoPanel.hidden = true;
   if (b2bPanel) b2bPanel.hidden = true;
+  if (financePanel) financePanel.hidden = true;
   if (helpPanel) helpPanel.hidden = false;
   statusEl.textContent = 'Открыта памятка менеджера.';
 });
 helpCloseButton?.addEventListener('click', () => { if (helpPanel) helpPanel.hidden = true; dashboard.hidden = false; render(); });
+financeOpenButton?.addEventListener('click', () => openFinanceReport());
+financeCloseButton?.addEventListener('click', () => { if (financePanel) financePanel.hidden = true; dashboard.hidden = false; render(); });
+financePanel?.addEventListener('click', event => { const button = event.target.closest('[data-finance-period]'); if (button) renderFinanceReport(button.dataset.financePeriod); });
 b2bList?.addEventListener('click', async event => {
   const button = event.target.closest('[data-save-b2b]');
   if (!button) return;
