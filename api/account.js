@@ -32,6 +32,13 @@ function allowOrigin(request, response) { const origin = request.headers.origin;
 function label(delivery) { return ({ arca_locker:'ARCHA POINT 24/7', delivery:'Доставка курьером', pickup:'Архивный способ получения' }[delivery] || 'Уточняется'); }
 function addDays(isoDate, days) { const date = new Date(`${isoDate}T00:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); }
 function todayInBishkek() { const parts = new Intl.DateTimeFormat('en-US', { timeZone:'Asia/Bishkek', year:'numeric', month:'2-digit', day:'2-digit' }).formatToParts(new Date()); const value = Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value])); return `${value.year}-${value.month}-${value.day}`; }
+function normalizeInternationalContactPhone(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (/^0\d{9}$/.test(digits)) return `+996${digits.slice(1)}`;
+  if (/^996\d{9}$/.test(digits)) return `+${digits}`;
+  if (/^[1-9]\d{7,14}$/.test(digits)) return `+${digits}`;
+  throw new Error('Укажите номер близкого родственника с кодом страны, например +996 555 123 456.');
+}
 function discountForTerm(days, benefits = []) {
   const tariff = days >= 15 ? 30 : days >= 7 ? 15 : 0;
   const benefit = benefits.some(item => item.status === 'approved' && (!item.expires_at || new Date(item.expires_at) > new Date())) ? 10 : 0;
@@ -316,16 +323,16 @@ export default async function handler(request, response) {
         if (order.alternative_security_status !== 'requested') return json(response, 409, { error:'Дополнительная проверка сейчас не ожидается.' });
         const name = String(payload.name || '').trim().replace(/\s+/g, ' ').slice(0, 160);
         const relationship = String(payload.relationship || '');
-        const digits = normalizeKyrgyzPhone(payload.phone);
+        const contactPhone = normalizeInternationalContactPhone(payload.phone);
         const operationCity = String(payload.operationCity || '').trim().replace(/\s+/g, ' ').slice(0, 120);
         const representativeName = String(payload.representativeName || '').trim().replace(/\s+/g, ' ').slice(0, 160);
         const representativePhoneRaw = String(payload.representativePhone || '').trim();
         const representativeDigits = representativePhoneRaw ? normalizeKyrgyzPhone(representativePhoneRaw) : '';
-        if (name.length < 5 || !['mother','father','spouse','sibling','relative'].includes(relationship) || !/^996\d{9}$/.test(digits) || payload.contactConsent !== true) return json(response, 400, { error:'Укажите близкого родственника, его номер +996 и подтвердите, что он согласен на экстренную связь по вашей заявке.' });
+        if (name.length < 5 || !['mother','father','spouse','sibling','relative'].includes(relationship) || payload.contactConsent !== true) return json(response, 400, { error:'Укажите близкого родственника, его номер с кодом страны и подтвердите, что он согласен на экстренную связь по вашей заявке.' });
         if (operationCity.length < 2) return json(response, 400, { error:'Укажите город, где будет использоваться ноутбук.' });
         if (representativePhoneRaw && !/^996\d{9}$/.test(representativeDigits)) return json(response, 400, { error:'Проверьте номер представителя.' });
         const updated = await database.updateOrder(order.id, {
-          emergency_contact_name:name, emergency_contact_relationship:relationship, emergency_contact_phone:`+${digits}`,
+          emergency_contact_name:name, emergency_contact_relationship:relationship, emergency_contact_phone:contactPhone,
           emergency_contact_consent_at:new Date().toISOString(), operation_city:operationCity,
           representative_name:representativeName || null, representative_phone:representativeDigits ? `+${representativeDigits}` : null
         });
