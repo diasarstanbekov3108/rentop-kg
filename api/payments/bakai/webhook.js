@@ -15,7 +15,7 @@ async function notifyManagerAboutPaidOrder(config, order) {
     const isCourier = order.delivery_type === 'delivery';
     const handoff = isCourier
       ? `Доставка: ${order.delivery_address || 'адрес не указан'}\nВремя: ${order.delivery_preferred_time || 'не указано'}\n\nОткройте панель, согласуйте стоимость и время, затем отметьте только фактическую передачу ноутбука курьеру.`
-      : `ARCHA POINT: ${order.locker_address || 'не выбран'}\n\nОткройте панель менеджера и нажмите «Подготовить сообщение для ARCHA POINT». Без этого шага заявка не передаётся в постамат.`;
+      : `ARCHA POINT: ${order.locker_address || 'не выбран'}\n\nОткройте панель менеджера: создайте B2C-отправление «Интернет-магазин → Постамат» в ArchaPoint, сохраните 6-значный штрихкод, затем передайте ноутбук курьеру для закладки. PIN клиент получит только после закладки.`;
     await createTelegramApi(config.telegramBotToken).sendMessage(config.adminChatId,
       `💳 Оплата подтверждена\n\nЗаявка ${String(order.id).slice(0, 8).toUpperCase()} · ${order.customer_name || 'Клиент'}\n${handoff}`
     );

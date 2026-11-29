@@ -105,6 +105,16 @@ export default async function handler(request, response) {
       const baseRental = rentalWithDiscount(tariffRental, tariffRental.discount + benefitDiscount(benefits));
       return { laptop, baseRental, rental:rentalWithDiscount(baseRental, baseRental.discount + Number(promo?.discount_percent || 0)) };
     });
+    // The browser availability label is only a convenience.  Recheck on the
+    // server immediately before inserting so an outdated tab cannot create a
+    // booking for a laptop that is already issued or still awaiting return.
+    const conflicts = await Promise.all(laptops.map((laptop) => (
+      database.findOverlappingBlockingOrder('', laptop.id, payload.startDate, payload.endDate)
+    )));
+    const conflict = conflicts.find(Boolean);
+    if (conflict) {
+      throw new Error(`Этот ноутбук занят${conflict.rental_start_date ? `: активная заявка с ${conflict.rental_start_date}.` : '.'} Выберите другую модель или даты.`);
+    }
     // A second tap, a browser back-navigation, or a slow mobile connection
     // must not create a second copy of the same application for the same
     // person, laptop and dates. Future rentals on different dates remain OK.

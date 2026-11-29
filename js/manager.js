@@ -217,25 +217,17 @@ function isCompactManagerViewport() {
 }
 
 function setMobileOrderView(open) {
-  if (!isCompactManagerViewport() && open) return;
+  // Keep the selected order in the normal page flow on phones.  The former
+  // fullscreen layer hid the queue and made a quick return action feel like
+  // the whole manager panel had disappeared.
   const body = document.body;
-  if (open) {
-    if (body.classList.contains('manager-mobile-order-open')) return;
-    mobileOrderScrollY = window.scrollY || window.pageYOffset || 0;
-    body.classList.add('manager-mobile-order-open');
-    body.style.position = 'fixed';
-    body.style.top = `-${mobileOrderScrollY}px`;
-    body.style.width = '100%';
-    body.style.overflow = 'hidden';
-    return;
-  }
   if (!body.classList.contains('manager-mobile-order-open')) return;
   body.classList.remove('manager-mobile-order-open');
   body.style.position = '';
   body.style.top = '';
   body.style.width = '';
   body.style.overflow = '';
-  window.scrollTo({ top:mobileOrderScrollY, behavior:'auto' });
+  if (!open) window.scrollTo({ top:mobileOrderScrollY, behavior:'auto' });
 }
 
 window.addEventListener('resize', () => {
@@ -396,7 +388,7 @@ function documentCard(document, orderId) {
 function lockerInstruction(order) {
   if (order.delivery_type !== 'arca_locker') return '';
   const location = order.locker_address || 'локация не выбрана';
-  return `<section class="manager-section manager-locker-instruction"><h3>Выдача через ARCHA POINT</h3><p><strong>Точка клиента:</strong> ${escape(location)}</p><ol><li>После подтверждения оплаты проверьте ноутбук, зарядку и комплектность.</li><li>В кабинете ARCHA POINT создайте B2C-отправление «Интернет-магазин → Постамат»: отправитель Rentop, получатель — клиент из заявки, сумма — пустая.</li><li>Укажите придуманный свободный 6-значный штрихкод отправления. На терминале войдите в режим курьера, выберите «Закладка» и введите этот штрихкод.</li><li>Система сама откроет подходящую ячейку. Положите ноутбук, закройте дверцу и подтвердите закладку на терминале.</li><li>После закладки отправьте клиенту код выдачи из вкладки «Дополнительно» ARCHA POINT, если его SMS не пришло автоматически.</li></ol></section>`;
+  return `<section class="manager-section manager-locker-instruction"><h3>Выдача через ARCHA POINT</h3><p><strong>Точка клиента:</strong> ${escape(location)}</p><p>Это ручной процесс: Rentop создаёт отправление в консоли ArchaPoint, а курьер физически закладывает устройство. Сайт не создаёт отправление и не открывает ячейку автоматически.</p><ol><li><strong>Проверьте готовность.</strong> Оплата должна быть подтверждена; сверьте модель, зарядку, сумку, S/N и точку клиента. Это исключает выдачу не того комплекта.</li><li><strong>Создайте отправление.</strong> В ArchaPoint откройте «Отправления» и создайте B2C «Интернет-магазин → Постамат»: отправитель Rentop, получатель и телефон из этой заявки, выбранный терминал. Сумму оставьте пустой — аренда уже оплачена Rentop.</li><li><strong>Зафиксируйте штрихкод.</strong> Придумайте свободный уникальный 6-значный штрихкод, внесите его в ArchaPoint и ниже в Rentop. Это рабочий код для курьера, не PIN клиента.</li><li><strong>Передайте на закладку.</strong> На самом терминале курьер авторизуется своей картой/QR, выбирает «Закладка» и вводит штрихкод. Терминал сам подбирает подходящую ячейку: заранее бронировать конкретную ячейку не нужно. Удалённый пункт «Режим курьера» меняет состояние терминала — используйте его только по инструкции ArchaPoint и после теста верните «Рабочий режим».</li><li><strong>Подтвердите факт закладки.</strong> Курьер кладёт ноутбук и комплект, закрывает дверцу и подтверждает операцию на терминале. Только после этого нажмите «Закладка в постамат подтверждена» в Rentop.</li><li><strong>Проверьте код клиента.</strong> ArchaPoint обычно отправляет PIN/QR по SMS. Если SMS нет, откройте карточку отправления → «Дополнительно», возьмите код и отправьте его клиенту через кнопку Rentop. Никогда не отправляйте клиенту штрихкод закладки.</li></ol><p><strong>Контроль:</strong> если терминал не в статусе «Норма», курьер не видит отправление или код не приходит — не создавайте дубликат. Сначала проверьте терминал, отправление и синхронизацию в консоли ArchaPoint.</p></section>`;
 }
 function archaControls(order) {
   const isArchaIssue = order.delivery_type === 'arca_locker';
@@ -415,7 +407,24 @@ function archaControls(order) {
     if (order.return_method === 'arca_courier') return `<div class="manager-request">Код возврата направлен назначенному курьеру. ${videoUploaded ? 'Видео возврата загружено. После подтверждения курьера, что ноутбук помещён в ячейку, отметьте это ниже; итоговую проверку проведите после получения техники.' : 'Ожидаем видео состояния от клиента; физический возврат ещё не произошёл.'}</div><div class="manager-actions"><button class="secondary" data-confirm-courier-return-dropoff="${order.id}" ${videoUploaded ? '' : 'disabled'}>Курьер подтвердил помещение в ячейку</button></div>`;
     return `<div class="manager-request">${order.locker_status === 'return_access_received' ? 'Клиент подтвердил получение SMS-кода.' : 'Код возврата отмечен как отправленный.'} Ожидаем, пока клиент прикрепит видео, поместит ноутбук в ячейку и сам подтвердит закрытие. После этого заявка перейдёт в «Проверка возврата».</div>`;
   }
-  if (order.status === 'awaiting_return_collection') { const videoAccepted = order.documents?.some(document => document.kind === 'return_video' && document.status === 'accepted'); const needsDestination = ['customer_courier','self_delivery'].includes(order.return_method); const destinationReady = !needsDestination || String(order.return_destination_address || '').trim().length >= 8; const method = ({ rentop_courier:'Курьер Rentop — платно', customer_courier:'Курьерская служба клиента — платно', self_delivery:'Самопривоз по согласованию' })[order.return_method] || '—'; const details = order.return_method === 'rentop_courier' ? `Адрес забора: ${escape(order.return_collection_address || '—')}<br>Контакт: ${escape(order.return_contact_name || '—')} · ${escape(order.return_contact_phone || '—')}<br>Время: ${escape(order.return_preferred_time || 'по согласованию')}` : `Контакт: ${escape(order.return_contact_name || '—')} · ${escape(order.return_contact_phone || '—')}<br>Время: ${escape(order.return_preferred_time || 'по согласованию')}`; const destinationForm = needsDestination ? `<div class="manager-handoff-destination"><label>Адрес приёма для клиента</label><textarea data-return-destination-address maxlength="500" placeholder="Адрес Rentop или согласованной точки приёма">${escape(order.return_destination_address || '')}</textarea><label>Инструкции (необязательно)</label><textarea data-return-destination-note maxlength="1000" placeholder="Контакт, ориентир, согласованное время">${escape(order.return_destination_note || '')}</textarea><button class="secondary" data-save-return-handoff="${order.id}">Сообщить адрес клиенту</button></div>` : ''; const readiness = !destinationReady ? 'Сначала сообщите клиенту адрес приёма.' : videoAccepted ? 'Видео принято. После фактической передачи нажмите кнопку ниже.' : 'Сначала откройте и примите видео возврата — кнопка физической приёмки недоступна.'; return `<div class="manager-request"><strong>Возврат вне постамата</strong><br>Способ: ${escape(method)}.<br>${details}<br><br>${needsDestination ? (order.return_destination_address ? `Адрес приёма сообщён: ${escape(order.return_destination_address)}` : 'Сначала укажите и сообщите клиенту адрес приёма.') : 'Согласуйте стоимость и время выезда курьера Rentop.'}<br><br>${readiness}</div>${destinationForm}<div class="manager-actions"><button class="secondary" data-confirm-return-collected="${order.id}" ${videoAccepted && destinationReady ? '' : 'disabled'}>Ноутбук получен физически</button></div>`; }
+  if (order.status === 'awaiting_return_collection') {
+    const videoAccepted = order.documents?.some(document => document.kind === 'return_video' && document.status === 'accepted');
+    const needsDestination = ['customer_courier', 'self_delivery'].includes(order.return_method);
+    const destinationReady = !needsDestination || String(order.return_destination_address || '').trim().length >= 8;
+    const method = ({ rentop_courier:'Курьер Rentop — платно', customer_courier:'Курьерская служба клиента — платно', self_delivery:'Самопривоз по согласованию' })[order.return_method] || '—';
+    const details = order.return_method === 'rentop_courier'
+      ? `Забрать по адресу: ${escape(order.return_collection_address || '—')}<br>Контакт: ${escape(order.return_contact_name || '—')} · ${escape(order.return_contact_phone || '—')}<br>Время: ${escape(order.return_preferred_time || 'по согласованию')}`
+      : `Контакт: ${escape(order.return_contact_name || '—')} · ${escape(order.return_contact_phone || '—')}<br>Время: ${escape(order.return_preferred_time || 'по согласованию')}`;
+    const destinationStatus = destinationReady
+      ? `<div class="manager-return-step is-ready"><b>✓ 1. Адрес отправлен клиенту</b><span>${escape(order.return_destination_address || '')}</span><small>Клиент получил SMS и видит этот адрес в личном кабинете.</small></div>`
+      : `<div class="manager-return-step"><b>1. Укажите адрес приёма</b><small>Только после этого клиент сможет вызвать курьера или приехать сам.</small></div>`;
+    const destinationForm = needsDestination ? `<div class="manager-handoff-destination"><label>Адрес, куда клиент передаст ноутбук</label><textarea data-return-destination-address maxlength="500" placeholder="Адрес Rentop или согласованной точки приёма">${escape(order.return_destination_address || '')}</textarea><label>Инструкция для клиента <span>(необязательно)</span></label><textarea data-return-destination-note maxlength="1000" placeholder="Контакт, ориентир, согласованное время">${escape(order.return_destination_note || '')}</textarea><button class="secondary" data-save-return-handoff="${order.id}">${destinationReady ? 'Изменить адрес и отправить повторно' : 'Отправить адрес клиенту'}</button></div>` : '';
+    const videoStatus = videoAccepted
+      ? `<div class="manager-return-step is-ready"><b>✓ 2. Видео возврата принято</b><small>Можно принять ноутбук только после фактической передачи.</small></div>`
+      : `<div class="manager-return-step"><b>2. Примите видео возврата</b><small>Откройте видео клиента в разделе документов и проверьте комплект.</small></div>`;
+    const finalStatus = !destinationReady ? 'Сначала отправьте клиенту адрес.' : !videoAccepted ? 'Далее примите видео возврата.' : '3. Получите ноутбук лично и нажмите кнопку ниже.';
+    return `<section class="manager-return-handoff"><h3>Возврат: передача ноутбука</h3><p><strong>Способ:</strong> ${escape(method)}. ${details}</p>${destinationStatus}${destinationForm}${videoStatus}<div class="manager-return-step"><b>${finalStatus}</b></div><div class="manager-actions"><button class="secondary" data-confirm-return-collected="${order.id}" ${videoAccepted && destinationReady ? '' : 'disabled'}>Ноутбук получен физически</button></div></section>`;
+  }
   return '';
 }
 function deliveryControls(order) {
@@ -1228,6 +1237,7 @@ ordersEl.addEventListener('click', async event => {
     if (payload.action === 'delete_test_order') { orders = orders.filter(order => order.id !== payload.orderId); if (String(selectedOrderId) === String(payload.orderId)) selectedOrderId = ''; }
     if (payload.action === 'admin_update_laptop_asset') { orders.forEach(order => { if (order.laptop_id === payload.laptopId) { order.laptop_serial_number = result.laptop?.serial_number || ''; order.laptop_inventory_code = result.laptop?.inventory_code || ''; } }); }
     if (payload.action === 'save_order_registry') { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
+    if (payload.action === 'save_return_handoff') { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
     if (payload.action === 'set_agreed_rental_price') { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
     if (payload.action === 'resolve_support_case') { const order = orders.find(item => item.id === payload.orderId); if (order) order.supportCases = (order.supportCases || []).map(item => item.kind === payload.kind ? { ...item, status:'resolved' } : item); }
     if (payload.action === 'reply_support_case') { const order = orders.find(item => item.id === payload.orderId); if (order && result.supportCase) order.supportCases = (order.supportCases || []).map(item => item.kind === payload.kind ? { ...item, ...result.supportCase } : item); }
@@ -1238,8 +1248,9 @@ ordersEl.addEventListener('click', async event => {
       navigator.clipboard?.writeText(result.message).catch(() => {});
       showFeedback(`${successMessage} Текст скопирован — вставьте его в рабочую Telegram-группу ARCHA POINT.\n\n${result.message}`, 'success');
     }
-    statusEl.textContent = successMessage;
-    showFeedback(successMessage, 'success');
+    const visibleSuccess = result.message || successMessage;
+    statusEl.textContent = visibleSuccess;
+    showFeedback(visibleSuccess, 'success');
     // Payment readiness depends on the server-side document and ID registry
     // checks. Reload them immediately so the action cannot be shown from a
     // stale local card after the manager just accepted a file or saved ID data.

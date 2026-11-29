@@ -157,14 +157,14 @@ const statusInfo = (status) => ({
   reserved:{ title:'Ноутбук забронирован', text:'Предоплата принята, ноутбук закреплён за вами на выбранные даты. Перед выдачей менеджер выставит QR на остаток.', step:1 },
   payment_review:{ title:'Проверяем оплату', text:'Менеджер проверяет поступление оплаты.', step:2 },
   confirmed:{ title:'Оплата подтверждена', text:'Менеджер готовит выбранный способ выдачи. Срок аренды начнётся только после фактического получения ноутбука.', step:2 },
-  awaiting_archa_reservation:{ title:'Резервируем ячейку', text:'ARCHA POINT готовит ячейку. Пока не приезжайте к постамату.', step:2 },
-  awaiting_locker_loading:{ title:'Готовим закладку', text:'Ячейка зарезервирована. Менеджер помещает ноутбук, зарядку и комплект в постамат.', step:3 },
+  awaiting_archa_reservation:{ title:'Создаём отправление', text:'Rentop оформляет выдачу в ARCHA POINT. Пока не приезжайте к постамату.', step:2 },
+  awaiting_locker_loading:{ title:'Готовим закладку', text:'Курьер размещает ноутбук, зарядку и комплект в постамат. Ячейку система выберет при закладке.', step:3 },
   awaiting_pickup:{ title:'Готово к получению', text:'Ноутбук подготовлен к передаче. Выполните действия ниже только после фактического получения.', step:3 },
   issued:{ title:'Ожидаем подтверждение получения', text:'Подтвердите получение только после того, как заберёте ноутбук из ячейки.', step:4 },
   in_use:{ title:'Аренда активна', text:'Здесь можно продлить аренду или начать возврат.', step:4 },
   return_requested:{ title:'Возврат оформляется', text:'Менеджер подтвердит выбранный способ возврата и пришлёт дальнейшие инструкции.', step:5 },
   awaiting_return_collection:{ title:'Согласовываем возврат', text:'Видео фиксирует состояние, но аренда завершится только после фактического получения ноутбука Rentop.', step:5 },
-  awaiting_return_reservation:{ title:'Резервируем ячейку возврата', text:'ARCHA POINT готовит ячейку для возврата. Дождитесь SMS с кодом.', step:5 },
+  awaiting_return_reservation:{ title:'Согласовываем возврат', text:'Rentop подтверждает доступный сценарий возврата и пришлёт отдельную инструкцию.', step:5 },
   awaiting_return_dropoff:{ title:'Можно вернуть ноутбук', text:'Проверьте инструкцию, снимите видео состояния и положите устройство в назначенную ячейку.', step:5 },
   returned:{ title:'Возврат на проверке', text:'Мы проверяем технику и сообщим о завершении.', step:5 },
   completed:{ title:'Аренда завершена', text:'Спасибо, что выбрали Rentop.', step:5 },
@@ -613,8 +613,8 @@ function pickupInstruction(order) {
   const copy = {
     awaiting_payment:'Оплатите QR-счёт. После подтверждения Банка менеджер подготовит ноутбук и передаст заявку в ARCHA POINT.',
     confirmed:'Оплата подтверждена. Rentop передаёт заявку в ARCHA POINT. Пока не приезжайте к постамату: дождитесь следующего статуса.',
-    awaiting_archa_reservation:'ARCHA POINT резервирует ячейку. Мы сообщим, когда менеджер сможет разместить ноутбук.',
-    awaiting_locker_loading:'Ячейка готова. Менеджер размещает ноутбук в постамате и проверяет комплектацию.',
+    awaiting_archa_reservation:'Rentop создаёт отправление в ARCHA POINT. Пока не приезжайте к постамату.',
+    awaiting_locker_loading:'Курьер размещает ноутбук в постамате и проверяет комплектацию. Подходящую ячейку откроет система при закладке.',
     awaiting_pickup: order.locker_status === 'access_sent'
       ? 'SMS-код доступа отправлен. Получите ноутбук, снимите короткое видео и подтвердите получение.'
       : 'Ноутбук помещён в ячейку. ARCHA POINT отправляет SMS-код на номер из заявки. Если код не пришёл, сразу сообщите нам.',
@@ -630,7 +630,7 @@ function topikGuideContent(order) {
     awaiting_payment: ['Топик: следующий шаг — оплата', 'Откройте QR-счёт только в личном кабинете Rentop. После подтверждения банка статус обновится здесь.'],
     payment_review: ['Топик: проверяем оплату', 'Банк передал информацию о платеже. Не оплачивайте счёт повторно — следующий статус появится здесь.'],
     confirmed: ['Топик: выдача готовится', order.delivery_type === 'delivery' ? 'Менеджер согласует точный интервал и стоимость доставки. Указанное вами время — ориентир.' : 'Rentop передаёт заявку в ARCHA POINT. Дождитесь статуса о готовности ячейки.'],
-    awaiting_archa_reservation: ['Топик: резервируем ячейку', 'ARCHA POINT готовит ячейку. Пока не приезжайте к постамату — дождитесь следующего статуса.'],
+    awaiting_archa_reservation: ['Топик: создаём отправление', 'Rentop оформляет выдачу в ARCHA POINT. Пока не приезжайте к постамату — дождитесь закладки и кода.'],
     awaiting_locker_loading: ['Топик: закладываем ноутбук', 'Менеджер помещает ноутбук и комплект в постамат. После готовности придёт код доступа.'],
     awaiting_pickup: ['Топик: получите ноутбук и снимите видео', order.delivery_type === 'delivery' ? 'Подтверждайте получение только после передачи ноутбука. Сначала снимите короткое видео комплекта.' : 'Следуйте инструкции с кодом ARCHA POINT, снимите видео и только потом подтвердите получение.'],
     issued: ['Топик: подтвердите получение', 'Проверьте ноутбук и комплект, прикрепите короткое видео и подтвердите получение только после фактической передачи.'],
@@ -795,9 +795,9 @@ function actionPanel(order) {
   if (order.status === 'awaiting_return_reservation') {
     const courierToLocker = returnMethod === 'arca_courier';
     const selectedLocker = escape(order.return_locker_address || order.locker_address || 'из вашей заявки');
-    const personalInstructions = `<p>Вы выбрали постамат: <strong>${selectedLocker}</strong>. Rentop резервирует ячейку и направит вам SMS-код доступа.</p><ol><li>Дождитесь SMS-кода от ARCHA POINT.</li><li>До похода к постамату снимите короткое видео ноутбука, корпуса, экрана, зарядки и комплекта.</li><li>Придите к выбранному постамату, откройте ячейку по коду, положите ноутбук и весь комплект, затем закройте ячейку.</li><li>Подтвердите возврат в личном кабинете только после закрытия ячейки.</li></ol>`;
+    const personalInstructions = `<p>Вы выбрали постамат: <strong>${selectedLocker}</strong>. Rentop сначала подтвердит, что возврат через постамат доступен для этой заявки, и направит отдельную инструкцию.</p><p>Не используйте PIN выдачи для возврата и не идите к постамату, пока не получите подтверждение от Rentop.</p>`;
     const courierInstructions = `<p>Выбран возврат курьером ARCHA POINT в постамат <strong>${selectedLocker}</strong>. Менеджер согласует дальнейшие шаги и время передачи. До подтверждения Rentop не передавайте ноутбук курьеру.</p>`;
-    return `${documents}<section class="cabinet-pickup-flow"><strong>Резервируем ячейку для возврата</strong>${courierToLocker ? courierInstructions : personalInstructions}<div class="cabinet-actions">${courierToLocker ? '<span class="cabinet-request-state is-info">Ожидаем подтверждение дальнейших шагов от Rentop.</span>' : `<button class="cabinet-action" data-return-access-received="${order.id}">SMS-код получен — перейти к видео</button>`}<button class="cabinet-action ghost" data-panel="support" data-order="${order.id}">Код не приходит / помощь</button>${whatsapp}</div></section>`;
+    return `${documents}<section class="cabinet-pickup-flow"><strong>Согласовываем возврат</strong>${courierToLocker ? courierInstructions : personalInstructions}<div class="cabinet-actions"><span class="cabinet-request-state is-info">Ожидаем подтверждение дальнейших шагов от Rentop.</span><button class="cabinet-action ghost" data-panel="support" data-order="${order.id}">Уточнить возврат</button>${whatsapp}</div></section>`;
   }
   if (order.status === 'awaiting_return_dropoff') {
     const returnVideoReady = Boolean(returnVideo && returnVideo.status !== 'rejected');

@@ -827,7 +827,26 @@ export default async function handler(request, response) {
       const openRequest = (await database.listCustomerRequests(order.id)).find(item => item.kind === 'early_return' && item.status === 'open');
       if (openRequest) await database.updateCustomerRequest(openRequest.id, { return_destination_address:destinationAddress, return_destination_note:destinationNote || null });
       await database.createEvent({ order_id:order.id, event_type:'manager_saved_return_handoff_destination_from_web', actor_type:'manager', metadata:{ return_method:order.return_method, has_note:Boolean(destinationNote) } });
-      return reply(response, 200, { ok:true, order:updated, message:'Адрес приёма сохранён и уже виден клиенту в личном кабинете.' });
+      // The customer can see the address in their cabinet, but a return is
+      // time-sensitive. Send an explicit SMS too so they do not have to wait
+      // for the cabinet refresh or guess whether the address was agreed.
+      let smsSent = false;
+      let smsFailed = false;
+      if (config.nikitaSms.enabled) {
+        const note = destinationNote ? ` Инструкции: ${destinationNote}` : '';
+        try {
+          await createNikitaSmsClient(config.nikitaSms).send({
+            phone: order.customer_phone,
+            text: `RENTOP.KG: адрес для возврата по заявке ${String(order.id).slice(0, 8).toUpperCase()}: ${destinationAddress}.${note} Перед передачей ноутбука дождитесь согласованного времени.`
+          });
+          smsSent = true;
+        } catch (error) {
+          smsFailed = true;
+          console.error('Return handoff SMS failed:', error.message);
+        }
+      }
+      await database.createEvent({ order_id:order.id, event_type:'manager_notified_customer_return_handoff_destination_from_web', actor_type:'manager', metadata:{ sms_sent:smsSent, sms_failed:smsFailed } });
+      return reply(response, 200, { ok:true, order:updated, message:smsSent ? 'Адрес сохранён, появился в кабинете и отправлен клиенту по SMS.' : smsFailed ? 'Адрес сохранён и уже виден в кабинете клиента, но SMS не отправился. Свяжитесь с клиентом по телефону.' : 'Адрес сохранён и появился в личном кабинете клиента. SMS не отправлен: сервис SMS не настроен.' });
     }
     if (payload.action === 'confirm_return_collected') {
       const order = await database.getOrder(String(payload.orderId || ''));

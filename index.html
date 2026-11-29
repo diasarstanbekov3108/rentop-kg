@@ -258,11 +258,11 @@
           <div class="archa-brandline"><strong>RENTOP<span>.KG</span></strong><b>×</b><span class="archa-wordmark" aria-label="ARCHA POINT"><i></i><em>ARCHA<br>POINT</em></span></div>
           <p class="archa-partner-pill">Наш партнёр по выдаче техники 24/7</p>
           <h2>Заберите ноутбук<br>в <span>удобное время</span></h2>
-          <p>ARCHA POINT — сеть автоматических постаматов в Бишкеке. После подтверждения Rentop подготовит ноутбук, заложит его в ячейку и отправит вам PIN-код или QR-код.</p>
+          <p>ARCHA POINT — сеть автоматических постаматов в Бишкеке. После подтверждения Rentop подготовит ноутбук и заложит его в ячейку. Затем ARCHA POINT отправит PIN или QR на номер из заявки.</p>
           <ol class="locker-steps" aria-label="Как работает получение через постамат">
             <li><strong>01</strong><span>Выберите ноутбук и постамат при оформлении.</span></li>
             <li><strong>02</strong><span>Подтвердите заявку с менеджером Rentop.</span></li>
-            <li><strong>03</strong><span>Получите PIN или QR и заберите технику 24/7.</span></li>
+            <li><strong>03</strong><span>Дождитесь закладки, получите PIN или QR и заберите технику 24/7.</span></li>
           </ol>
           <div class="locker-action">
             <button type="button" class="btn-primary" id="open-archa-order">Забрать ноутбук через постамат <span>→</span></button>
@@ -399,15 +399,23 @@
         </div>
         <div class="faq-item">
           <button class="faq-question" type="button">Как получить ноутбук через ARCHA POINT?</button>
-          <div class="faq-answer">Выберите ноутбук, пройдите проверку документов, оплатите защищённый счёт и укажите удобную точку в личном кабинете. Rentop подготовит устройство и заложит его в ячейку. После этого ARCHA POINT отправит код доступа, а в кабинете появится пошаговая инструкция и запрос видео получения.</div>
+          <div class="faq-answer">Выберите ноутбук и точку, пройдите проверку документов и оплатите защищённый счёт. Rentop создаст отправление в системе ARCHA POINT и физически заложит устройство в ячейку. Только после подтверждённой закладки ARCHA POINT отправит код доступа; до этого приезжать к постамату не нужно.</div>
         </div>
         <div class="faq-item">
           <button class="faq-question" type="button">Когда я получу PIN или QR-код?</button>
-          <div class="faq-answer">После подтверждения заявки и оплаты, когда Rentop фактически заложит ноутбук в ячейку. Код/PIN или QR отправляет ARCHA POINT на номер из заявки. Если SMS не пришло, в личном кабинете есть кнопка помощи — не используйте код выдачи для возврата.</div>
+          <div class="faq-answer">Только после фактической закладки ноутбука в ячейку. ARCHA POINT обычно отправляет PIN или QR по SMS на номер из заявки. Если SMS не пришло, откройте помощь в личном кабинете: менеджер проверит отправление и при необходимости направит код безопасным способом. Не передавайте код третьим лицам.</div>
         </div>
         <div class="faq-item">
           <button class="faq-question" type="button">Что делать, если постамат не открывается?</button>
           <div class="faq-answer">Свяжитесь с поддержкой Rentop. Мы оперативно координируем решение с технической поддержкой ARCHA POINT.</div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-question" type="button">Можно ли приехать к постамату сразу после оплаты?</button>
+          <div class="faq-answer">Нет. Оплата подтверждает аренду, но не означает, что ноутбук уже в ячейке. Дождитесь в кабинете статуса готовности и PIN/QR от ARCHA POINT. До этого терминал не сможет выдать устройство.</div>
+        </div>
+        <div class="faq-item">
+          <button class="faq-question" type="button">Можно ли вернуть ноутбук через постамат?</button>
+          <div class="faq-answer">Согласуйте возврат через кнопку «Вернуть» в личном кабинете. Менеджер подтвердит доступный способ и направит отдельную инструкцию. PIN получения нельзя использовать для возврата.</div>
         </div>
         <div class="faq-item">
           <button class="faq-question" type="button">Можно ли продлить аренду?</button>
@@ -869,6 +877,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script type="module" src="js/app.js?v=20261127-catalog-button-loader-v5"></script>
+  <script type="module" src="js/app.js?v=20261129-active-rental-lock-v1"></script>
 </body>
 </html>

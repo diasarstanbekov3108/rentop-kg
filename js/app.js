@@ -11,7 +11,7 @@ import {
   deliveryLabel,
   rentalErrorText,
   ARCHA_LOCATIONS
-} from './availability.js?v=20261124-booking-recovery-v1';
+} from './availability.js?v=20261129-active-rental-lock-v1';
 
 let laptops = [];
 let filteredLaptops = [];

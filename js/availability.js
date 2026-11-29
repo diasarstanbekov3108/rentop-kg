@@ -1,5 +1,41 @@
 const BISHKEK_TIME_ZONE = 'Asia/Bishkek';
 
+// Every status here keeps a specific physical laptop unavailable.  This list
+// must stay in sync with the server-side check: otherwise a card can say
+// "available" while the device is already with a customer or waiting for a
+// return inspection.
+const BLOCKING_RENTAL_STATUSES = new Set([
+  'reserved',
+  'confirmed',
+  'awaiting_archa_reservation',
+  'awaiting_locker_loading',
+  'awaiting_pickup',
+  'issued',
+  'in_use',
+  'return_requested',
+  'awaiting_return_reservation',
+  'awaiting_return_dropoff',
+  'awaiting_return_collection',
+  'returned',
+  'incident',
+  'replacement_pending'
+]);
+
+// These statuses mean that Rentop has not yet received and checked the
+// laptop.  Even if the planned return date is today or already passed, do not
+// offer it again until a manager closes the physical return.
+const PHYSICAL_HOLD_STATUSES = new Set([
+  'issued',
+  'in_use',
+  'return_requested',
+  'awaiting_return_reservation',
+  'awaiting_return_dropoff',
+  'awaiting_return_collection',
+  'returned',
+  'incident',
+  'replacement_pending'
+]);
+
 export function todayIso(now = new Date(), timeZone = BISHKEK_TIME_ZONE) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone,
@@ -48,9 +84,15 @@ export function rangesOverlap(startDate, endDate, otherStart, otherEnd) {
 
 export function isBlockingRental(order, now = new Date()) {
   if (!order) return false;
-  if (['reserved', 'confirmed', 'issued'].includes(order.status)) return true;
+  if (BLOCKING_RENTAL_STATUSES.has(order.status)) return true;
   if (order.status !== 'awaiting_payment' || !order.hold_expires_at) return false;
   return new Date(order.hold_expires_at).getTime() > now.getTime();
+}
+
+function isAwaitingPhysicalReturn(order, today) {
+  return PHYSICAL_HOLD_STATUSES.has(order?.status)
+    && Boolean(order?.rental_end_date)
+    && String(order.rental_end_date) <= today;
 }
 
 export function validateRentalPeriod(startDate, endDate, today) {
@@ -70,10 +112,14 @@ export function validateRentalPeriod(startDate, endDate, today) {
 }
 
 export function hasDateConflict(orders, laptopId, startDate, endDate, now = new Date()) {
+  const today = todayIso(now);
   return orders.some((order) => (
     String(order.laptop_id) === String(laptopId)
     && isBlockingRental(order, now)
-    && rangesOverlap(startDate, endDate, order.rental_start_date, order.rental_end_date)
+    // An overdue or same-day physical return is not available for a new
+    // booking at all: its real condition and return time are still unknown.
+    && (isAwaitingPhysicalReturn(order, today)
+      || rangesOverlap(startDate, endDate, order.rental_start_date, order.rental_end_date))
   ));
 }
 
@@ -125,16 +171,27 @@ export function cardAvailability(orders, laptopId, today, now = new Date()) {
       status: order.status
     }));
 
+  const waitingForReturn = blocks.some((block) => (
+    PHYSICAL_HOLD_STATUSES.has(block.status) && block.end <= today
+  ));
+  if (waitingForReturn) {
+    return {
+      state: 'busy',
+      label: 'Занят — ожидаем возврат',
+      freeFrom: null
+    };
+  }
+
   const freeFrom = contiguousFreeFrom(blocks, today);
   if (!freeFrom) {
     return { state: 'available', label: 'Доступен сейчас', freeFrom: today };
   }
 
-  const issuedInSpan = blocks.some((block) => (
-    block.status === 'issued' && block.start < freeFrom && block.end > today
+  const physicallyBusyInSpan = blocks.some((block) => (
+    PHYSICAL_HOLD_STATUSES.has(block.status) && block.start < freeFrom && block.end > today
   ));
 
-  if (issuedInSpan) {
+  if (physicallyBusyInSpan) {
     return {
       state: 'busy',
       label: `Занят до ${formatRuDate(freeFrom, today)}`,
