@@ -1924,7 +1924,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
       const profileName = String(cabinetSession.profile?.full_name || '').trim();
-      if (profileName.split(/\s+/).filter(Boolean).length < 3) {
+      if (profileName.split(/\s+/).filter(Boolean).length < 2) {
         // New customers complete their profile in the cabinet before an order
         // exists. This binds the order to the verified phone in one flow.
         redirectToCabinet();

@@ -60,8 +60,8 @@ function normalizeFullName(value, required = true) {
   const fullName = String(value || '').trim().replace(/\s+/g, ' ');
   if (!fullName && !required) return null;
   const parts = fullName.split(' ').filter(Boolean);
-  if (parts.length < 3 || parts.some((part) => part.length < 2)) {
-    throw new Error('Для оформления укажите полные ФИО: фамилию, имя и отчество. На этом шаге документы ещё не проверяются.');
+  if (parts.length < 2 || parts.some((part) => part.length < 2)) {
+    throw new Error('Для оформления укажите фамилию и имя как в документе. Отчество укажите, только если оно есть в документе.');
   }
   return fullName;
 }

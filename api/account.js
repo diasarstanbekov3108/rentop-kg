@@ -263,7 +263,7 @@ export default async function handler(request, response) {
       if (payload.action === 'save_profile') {
         const fullName = String(payload.fullName || '').trim().replace(/\s+/g, ' ');
         const parts = fullName.split(' ').filter(Boolean);
-        if (parts.length < 3 || parts.some((part) => part.length < 2)) return json(response, 400, { error:'Укажите фамилию, имя и отчество — как в документе.' });
+        if (parts.length < 2 || parts.some((part) => part.length < 2)) return json(response, 400, { error:'Укажите фамилию и имя как в документе. Отчество добавьте, только если оно есть в документе.' });
         const profile = await database.saveCustomerProfile({ phone:session.phone, full_name:fullName });
         return json(response, 200, { ok:true, profile });
       }
@@ -342,7 +342,7 @@ export default async function handler(request, response) {
       if (payload.action === 'accept_offer') {
         const profile = await database.getCustomerProfile(session.phone).catch(() => null);
         const nameParts = String(profile?.full_name || '').trim().split(/\s+/).filter(Boolean);
-        if (nameParts.length < 3 || nameParts.some((part) => part.length < 2)) return json(response, 409, { error:'Перед отправкой документов заполните ФИО в верхней части личного кабинета.' });
+        if (nameParts.length < 2 || nameParts.some((part) => part.length < 2)) return json(response, 409, { error:'Перед отправкой документов заполните фамилию и имя в верхней части личного кабинета.' });
         if (order.offer_accepted_at) return json(response, 200, { ok:true, acceptedAt:order.offer_accepted_at, offerVersion:order.offer_version, smsRequired:config.offerSmsConsentRequired, smsVerified:Boolean(order.offer_otp_verified_at) });
         const acceptedAt = new Date().toISOString();
         // Web applications are bound to the published page in this release.
