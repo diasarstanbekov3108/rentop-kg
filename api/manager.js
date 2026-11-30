@@ -867,8 +867,8 @@ export default async function handler(request, response) {
       if (!order) return reply(response, 404, { error:'Заявка не найдена.' });
       if (order.status !== 'awaiting_return_collection') return reply(response, 409, { error:'Это исключение доступно только пока заявка ожидает физический возврат.' });
       if (['customer_courier','self_delivery'].includes(order.return_method) && String(order.return_destination_address || '').trim().length < 8) return reply(response, 409, { error:'Сначала зафиксируйте адрес, куда клиент передал ноутбук.' });
-      if (returnConditionNote.length < 10) return reply(response, 400, { error:'Опишите результат личного осмотра: состояние ноутбука, зарядка и комплектность.' });
-      if (reason.length < 10) return reply(response, 400, { error:'Укажите, почему видео клиента отсутствует.' });
+      if (returnConditionNote.length < 3) return reply(response, 400, { error:'Укажите краткое состояние после осмотра, например: «отлично».' });
+      if (reason.length < 3) return reply(response, 400, { error:'Кратко укажите, почему видео клиента отсутствует.' });
       const documents = await database.listOrderDocuments(order.id);
       const returnVideo = documents.find(document => document.kind === 'return_video');
       if (returnVideo?.status === 'accepted') return reply(response, 409, { error:'Видео возврата уже принято. Используйте обычный сценарий приёмки.' });

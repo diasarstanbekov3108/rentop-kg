@@ -425,7 +425,7 @@ function archaControls(order) {
     const normalCompletion = videoAccepted && destinationReady;
     const finalStatus = !destinationReady ? 'Сначала отправьте клиенту адрес.' : normalCompletion ? '3. Получите ноутбук лично и нажмите кнопку ниже.' : 'Видео не загружено. Если ноутбук уже получен и проверен лично, используйте исключение ниже с обязательной фиксацией причины.';
     const noVideoException = !videoAccepted && destinationReady
-      ? `<div class="manager-return-step"><b>Исключение: ноутбук уже принят без видео клиента</b><small>Используйте только когда сотрудник Rentop лично получил и осмотрел устройство. Это сразу завершит аренду и освободит ноутбук; причина и состояние останутся в журнале заявки.</small><label>Состояние после личного осмотра <span>обязательно</span><textarea data-return-no-video-condition maxlength="2000" placeholder="Например: ноутбук, экран и зарядка проверены лично; повреждений и недостачи нет."></textarea></label><label>Почему видео отсутствует <span>обязательно</span><textarea data-return-no-video-reason maxlength="1000" placeholder="Например: клиент передал ноутбук лично, но не загрузил видео возврата."></textarea></label><button class="danger" data-complete-return-without-video="${order.id}">Принять лично без видео и завершить аренду</button></div>`
+      ? `<div class="manager-return-step manager-return-no-video"><b>Исключение: ноутбук уже принят без видео клиента</b><small>Только для личной приёмки сотрудником Rentop. Действие сразу завершит аренду и освободит ноутбук, а запись останется в журнале.</small><label>Состояние после осмотра <span>обязательно</span><textarea data-return-no-video-condition maxlength="2000" placeholder="Например: отлично; зарядка и комплект на месте."></textarea></label><label>Почему нет видео <span>обязательно</span><textarea data-return-no-video-reason maxlength="1000" placeholder="Например: Rentop забрал ноутбук лично."></textarea></label><button class="danger" data-complete-return-without-video="${order.id}">Подтвердить личный приём и завершить аренду</button></div>`
       : '';
     return `<section class="manager-return-handoff"><h3>Возврат: передача ноутбука</h3><p><strong>Способ:</strong> ${escape(method)}. ${details}</p>${destinationStatus}${destinationForm}${videoStatus}<div class="manager-return-step"><b>${finalStatus}</b></div><div class="manager-actions"><button class="secondary" data-confirm-return-collected="${order.id}" ${normalCompletion ? '' : 'disabled'}>Ноутбук получен физически</button></div>${noVideoException}</section>`;
   }
@@ -1037,8 +1037,8 @@ ordersEl.addEventListener('click', async event => {
     const card = completeReturnWithoutVideo.closest('.manager-order');
     const returnConditionNote = card?.querySelector('[data-return-no-video-condition]')?.value?.trim() || '';
     const reason = card?.querySelector('[data-return-no-video-reason]')?.value?.trim() || '';
-    if (returnConditionNote.length < 10) { showFeedback('Опишите результат личного осмотра: состояние ноутбука, зарядка и комплектность.', 'error'); return; }
-    if (reason.length < 10) { showFeedback('Кратко укажите, почему видео от клиента отсутствует.', 'error'); return; }
+    if (returnConditionNote.length < 3) { showFeedback('Укажите краткое состояние после осмотра, например: «отлично».', 'error'); return; }
+    if (reason.length < 3) { showFeedback('Кратко укажите, почему видео от клиента отсутствует.', 'error'); return; }
     if (!window.confirm('Подтвердить: ноутбук уже получен и осмотрен лично, а клиентское видео отсутствует? Аренда будет завершена и ноутбук станет доступен. Причина сохранится в журнале.')) return;
     payload = { action:'complete_return_without_customer_video', orderId:completeReturnWithoutVideo.dataset.completeReturnWithoutVideo, returnConditionNote, reason };
     successMessage = 'Личный приём без видео зафиксирован. Аренда завершена, ноутбук освобождён.';
