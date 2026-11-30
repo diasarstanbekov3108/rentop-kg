@@ -806,7 +806,10 @@ export default async function handler(request, response) {
       if (!issueVideo) return reply(response, 409, { error:'Сначала откройте и примите видео выдачи клиента. Ручной запуск без этого доказательства недоступен.' });
       const rentalStartedAt = startedAt.toISOString();
       const rentalEndsAt = new Date(startedAt.getTime() + Math.max(1, Number(order.rental_days) || 1) * 86_400_000).toISOString();
-      const updated = await database.updateOrder(order.id, { status:'in_use', locker_status:'manager_confirmed_delivery', rental_started_at:rentalStartedAt, rental_ends_at:rentalEndsAt });
+      // Reuse the terminal state already permitted by the database for a
+      // confirmed physical handoff. The event below preserves that this was
+      // confirmed by a manager rather than by the customer.
+      const updated = await database.updateOrder(order.id, { status:'in_use', locker_status:'client_picked_up', rental_started_at:rentalStartedAt, rental_ends_at:rentalEndsAt });
       let smsSent = false;
       if (config.nikitaSms.enabled) {
         try {
