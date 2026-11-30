@@ -985,6 +985,7 @@ export default async function handler(request, response) {
     if (payload.action === 'create_reservation_bakai_payment') {
       const order = await database.getOrder(String(payload.orderId || ''));
       if (!order || order.status !== 'awaiting_payment') return reply(response, 409, { error:'Предоплату можно выставить только после проверки документов и до полной оплаты.' });
+      if (String(order.rental_start_date || '') <= bishkekDate()) return reply(response, 409, { error:'На дату начала аренды сегодня или раньше предоплата для брони недоступна. Выставьте полный QR на аренду и залог перед физической закладкой в постамат.' });
       const groupedOrders = await invoiceOrders(database, order);
       if (groupedOrders.some(item => item.status !== 'awaiting_payment')) return reply(response, 409, { error:'Не все позиции заказа готовы к предоплате.' });
       const groupPayments = (await Promise.all(groupedOrders.map(item => database.listOrderPayments(item.id).catch(() => [])))).flat();
