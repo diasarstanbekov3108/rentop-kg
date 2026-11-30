@@ -12,6 +12,7 @@ const statusTransitions = Object.freeze({
 });
 const ALTERNATIVE_SECURITY_REQUIREMENTS = new Set(['alternative_security_video', 'alternative_security_address', 'alternative_security_work', 'alternative_security_study']);
 const TIME_ZONE = 'Asia/Bishkek';
+const DEPOSIT_HELD_STATUSES = ['confirmed','awaiting_archa_reservation','awaiting_locker_loading','awaiting_pickup','issued','in_use','return_requested','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned','incident'];
 function readCookie(request, name) { const source = String(request.headers.cookie || ''); return source.split(';').map(value => value.trim()).find(value => value.startsWith(`${name}=`))?.slice(name.length + 1) || ''; }
 function hash(secret, value) { return createHmac('sha256', secret).update(value).digest('hex'); }
 function reply(response, status, body) { response.setHeader('Cache-Control', 'private, no-store, max-age=0'); response.status(status).json(body); }
@@ -198,14 +199,15 @@ export default async function handler(request, response) {
       // B2B data are loaded only when their own section is opened; fetching
       // every auxiliary list delayed the queue noticeably on mobile networks.
       const include = new Set(String(request.query?.include || '').split(',').map(value => value.trim()));
-      const [orders, rentableLaptops, promos, b2bLeads] = await Promise.all([
+      const [orders, rentableLaptops, promos, b2bLeads, heldDepositOrders] = await Promise.all([
         // The working panel must stay fast even after months of rentals.
         // Finance has its own historical endpoint, so the live queue only
         // needs a bounded recent window instead of the whole archive.
         database.listRecentOrders(40),
         database.listRentableLaptops(),
         include.has('promos') ? database.listRecentPromos().catch(() => []) : Promise.resolve(null),
-        include.has('b2b') ? database.listB2BLeads().catch(() => []) : Promise.resolve(null)
+        include.has('b2b') ? database.listB2BLeads().catch(() => []) : Promise.resolve(null),
+        database.listOrdersByStatuses(DEPOSIT_HELD_STATUSES).catch(() => [])
       ]);
       // Fetch every related row in a small fixed number of requests. The old
       // dashboard made seven database reads for each order on every 5-second
@@ -259,11 +261,41 @@ export default async function handler(request, response) {
           returnHandoffPrepared:returnHandoffOrders.has(String(order.id))
         };
       });
+      // This is a balance, not monthly revenue: include every non-test order
+      // that has not completed its return, even if its payment was last month.
+      const heldOrderIds = heldDepositOrders.map(order => order.id);
+      const [heldPayments, heldLaptops, heldTestEvents] = await Promise.all([
+        database.listOrderPaymentsForOrders(heldOrderIds).catch(() => []),
+        database.listLaptopsByIds(heldDepositOrders.map(order => order.laptop_id)).catch(() => []),
+        database.listOrdersWithEvent(heldOrderIds, 'chief_admin_marked_test_order_from_web').catch(() => [])
+      ]);
+      const heldPaymentsByOrder = by(heldPayments, 'order_id');
+      const heldLaptopsById = new Map(heldLaptops.map(laptop => [String(laptop.id), laptop]));
+      const heldTestOrderIds = new Set(heldTestEvents.map(event => String(event.order_id)));
+      const heldDeposits = heldDepositOrders.flatMap(order => {
+        if (heldTestOrderIds.has(String(order.id))) return [];
+        const laptop = heldLaptopsById.get(String(order.laptop_id));
+        return (heldPaymentsByOrder.get(String(order.id)) || [])
+          .filter(payment => payment.status === 'paid' && ['rental','balance'].includes(String(payment.purpose || 'rental')))
+          .map(payment => ({
+            order_id:order.id,
+            order_reference:String(order.id).slice(0, 8).toUpperCase(),
+            customer_name:order.customer_name || 'Клиент',
+            customer_phone:order.customer_phone || '',
+            laptop_title:laptop?.title || laptop?.name || 'Ноутбук Rentop',
+            order_status:order.status,
+            rental_end_date:order.rental_end_date || '',
+            paid_at:payment.paid_at || payment.updated_at || payment.created_at,
+            deposit_amount:financeDepositAmount(payment, order)
+          }))
+          .filter(entry => entry.deposit_amount > 0);
+      });
       return reply(response, 200, {
         authenticated:true,
         managerPhone:session.phone,
         isChiefAdmin,
         orders:hydrated,
+        heldDeposits,
         rentableLaptops,
         ...(promos ? { promos } : {}),
         ...(b2bLeads ? { b2bLeads } : {})

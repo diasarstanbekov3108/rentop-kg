@@ -77,7 +77,9 @@ const replacementSelections = new Map();
 let replacementPickerState = { orderId:'', filter:'all', query:'', selectedId:'' };
 let financePeriod = 'month';
 let financeFocus = 'all';
+let financeView = 'payments';
 let financeEntries = [];
+let heldDepositEntries = [];
 const financeCache = new Map();
 
 const escape = value => String(value || '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#039;' }[char]));
@@ -152,6 +154,7 @@ async function financeApi(from, to) {
   return data;
 }
 function renderFinanceReport(entries = financeEntries, period = financePeriod, focus = financeFocus) {
+  if (financeView === 'held_deposits') { renderHeldDepositsReport(); return; }
   financePeriod = period;
   financeFocus = focus;
   const selected = focus === 'revenue' ? entries.filter(entry => Number(entry.rental_amount || 0) > 0) : focus === 'deposits' ? entries.filter(entry => Number(entry.deposit_amount || 0) > 0) : entries;
@@ -166,6 +169,15 @@ function renderFinanceReport(entries = financeEntries, period = financePeriod, f
     const details = [`Аренда ${Number(entry.rental_amount || 0).toLocaleString('ru-RU')} сом`, Number(entry.deposit_amount || 0) ? `залог ${Number(entry.deposit_amount).toLocaleString('ru-RU')} сом` : '', Number(entry.delivery_amount || 0) ? `доставка ${Number(entry.delivery_amount).toLocaleString('ru-RU')} сом` : '', bishkekMoment(entry.paid_at)].filter(Boolean).join(' · ');
     return `<article class="manager-finance-row"><div><strong>${escape(entry.laptop_title || 'Ноутбук Rentop')} · заявка ${escape(entry.order_reference || '')}</strong><span>${escape(entry.customer_name || 'Клиент')} · ${escape(entry.customer_phone || 'номер не указан')}<br>${escape(details)}</span></div><b>${Number(entry.amount || 0).toLocaleString('ru-RU')} сом</b></article>`;
   }).join('') : '<p class="manager-empty">Подтверждённых поступлений за этот период нет.</p>';
+}
+function renderHeldDepositsReport() {
+  const total = heldDepositEntries.reduce((sum, entry) => sum + Number(entry.deposit_amount || 0), 0);
+  const titleEl = document.getElementById('manager-finance-title');
+  if (titleEl) titleEl.textContent = 'Залоговые средства на удержании';
+  financePanel?.querySelectorAll('[data-finance-period]').forEach(button => button.classList.remove('is-active'));
+  if (financeCustomForm) financeCustomForm.hidden = true;
+  if (financeSummary) financeSummary.innerHTML = `<article><span>Активных залогов</span><strong>${heldDepositEntries.length}</strong></article><article><span>Удерживается сейчас</span><strong>${total.toLocaleString('ru-RU')} сом</strong></article><article><span>Возврат</span><strong>после приёмки</strong></article>`;
+  if (financeList) financeList.innerHTML = heldDepositEntries.length ? heldDepositEntries.map(entry => `<article class="manager-finance-row"><div><strong>${escape(entry.laptop_title)} · заявка ${escape(entry.order_reference)}</strong><span>${escape(entry.customer_name)} · ${escape(entry.customer_phone || 'номер не указан')}<br>Залог внесён ${escape(bishkekMoment(entry.paid_at))} · статус: ${escape(statusLabel(entry.order_status))}${entry.rental_end_date ? ` · возврат по плану ${escape(calendarDate(entry.rental_end_date))}` : ''}</span></div><b>${Number(entry.deposit_amount || 0).toLocaleString('ru-RU')} сом</b></article>`).join('') : '<p class="manager-empty">Сейчас нет активных аренд с удерживаемым денежным залогом.</p>';
 }
 async function loadFinanceReport(period = financePeriod, focus = financeFocus, customRange = null) {
   const range = customRange || periodRange(period);
@@ -201,6 +213,7 @@ function downloadFinanceCsv() {
   document.body.append(link); link.click(); link.remove(); URL.revokeObjectURL(link.href);
 }
 async function openFinanceReport(focus = 'all') {
+  financeView = 'payments';
   setMobileNav(false);
   dashboard.hidden = true;
   if (catalogPanel) catalogPanel.hidden = true;
@@ -210,6 +223,17 @@ async function openFinanceReport(focus = 'all') {
   if (financePanel) financePanel.hidden = false;
   if (financeCustomForm) financeCustomForm.hidden = financePeriod !== 'custom';
   await loadFinanceReport(financePeriod, focus);
+}
+function openHeldDepositsReport() {
+  financeView = 'held_deposits';
+  setMobileNav(false);
+  dashboard.hidden = true;
+  if (catalogPanel) catalogPanel.hidden = true;
+  if (promoPanel) promoPanel.hidden = true;
+  if (b2bPanel) b2bPanel.hidden = true;
+  if (helpPanel) helpPanel.hidden = true;
+  if (financePanel) financePanel.hidden = false;
+  renderHeldDepositsReport();
 }
 
 function isCompactManagerViewport() {
@@ -255,7 +279,10 @@ async function api(method = 'GET', payload, include = '') {
         error.status = response.status;
         throw error;
       }
-      if (method !== 'GET' || Array.isArray(data?.orders)) return data;
+      if (method !== 'GET' || Array.isArray(data?.orders)) {
+        if (method === 'GET' && Array.isArray(data?.heldDeposits)) heldDepositEntries = data.heldDeposits;
+        return data;
+      }
       incompleteResponse = true;
       if (attempt + 1 < attempts) await new Promise(resolve => window.setTimeout(resolve, 350));
     } catch (error) {
@@ -557,8 +584,8 @@ function render() {
     if (!paidInvoices.has(key)) paidInvoices.set(key, { payment, order });
   }));
   const revenue = [...paidInvoices.values()].reduce((sum, { payment, order }) => sum + rentalIncomeFromPayment(payment, order), 0);
-  const deposits = [...paidInvoices.values()].reduce((sum, { payment, order }) => sum + depositFromPayment(payment, order), 0);
-  const stats = [[orders.length,'Всего заявок','all',''],[fresh,'В работе','new',''],[pendingDocs,'Документы на проверке','documents',''],[active,'Активные аренды','active',''],[`${revenue.toLocaleString('ru-RU')} сом`,'Выручка (месяц)','all','revenue'],[`${deposits.toLocaleString('ru-RU')} сом`,'Залоговые средства','all','deposits']];
+  const heldDeposits = heldDepositEntries.reduce((sum, entry) => sum + Number(entry.deposit_amount || 0), 0);
+  const stats = [[orders.length,'Всего заявок','all',''],[fresh,'В работе','new',''],[pendingDocs,'Документы на проверке','documents',''],[active,'Активные аренды','active',''],[`${revenue.toLocaleString('ru-RU')} сом`,'Выручка (месяц)','all','revenue'],[`${heldDeposits.toLocaleString('ru-RU')} сом`,'Залоговые средства сейчас','all','held-deposits']];
   statsEl.innerHTML = stats.map(([value,label,key,financeFocus]) => `<button class="manager-stat ${filter === key && !financeFocus ? 'is-active' : ''}" type="button" data-filter="${key}"${financeFocus ? ` data-finance-focus="${financeFocus}"` : ''}><span>${label}</span><strong>${value}</strong></button>`).join('');
   if (returnAlert) {
     const newest = returns[0];
@@ -832,7 +859,7 @@ document.addEventListener('touchmove', event => {
   if (document.body.classList.contains('manager-mobile-nav-open') && !managerSidebar?.contains(event.target)) event.preventDefault();
 }, { passive:false });
 document.querySelector('.manager-sidebar-nav')?.addEventListener('click', event => { const button = event.target.closest('[data-filter]'); if (button) setFilter(button.dataset.filter); const dashboardButton = event.target.closest('[data-open-dashboard]'); if (dashboardButton) setFilter('all'); });
-statsEl.addEventListener('click', event => { const button = event.target.closest('[data-filter]'); if (!button) return; if (button.dataset.financeFocus) { openFinanceReport(button.dataset.financeFocus); return; } setFilter(button.dataset.filter); });
+statsEl.addEventListener('click', event => { const button = event.target.closest('[data-filter]'); if (!button) return; if (button.dataset.financeFocus === 'held-deposits') { openHeldDepositsReport(); return; } if (button.dataset.financeFocus) { openFinanceReport(button.dataset.financeFocus); return; } setFilter(button.dataset.filter); });
 returnAlert?.addEventListener('click', () => { setFilter('returns'); document.querySelector('.manager-toolbar')?.scrollIntoView({ behavior:'smooth', block:'start' }); });
 searchInput?.addEventListener('input', render);
 function updatePaymentDraft(form) {
@@ -1358,6 +1385,7 @@ financeCloseButton?.addEventListener('click', () => { if (financePanel) financeP
 financePanel?.addEventListener('click', event => {
   const button = event.target.closest('[data-finance-period]');
   if (!button) return;
+  financeView = 'payments';
   const period = button.dataset.financePeriod;
   if (period === 'custom') {
     financePeriod = 'custom';

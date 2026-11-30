@@ -99,6 +99,10 @@ export function createSupabaseApi(config) {
       const values = inList(ids);
       return values ? request(`rental_orders?id=in.(${values})&select=id,laptop_id,customer_name,customer_phone,rental_start_date,rental_end_date,status,total_amount,deposit_amount,delivery_type,created_at,updated_at&limit=5000`) : Promise.resolve([]);
     },
+    listOrdersByStatuses: (statuses) => {
+      const values = inList(statuses);
+      return values ? request(`rental_orders?status=in.(${values})&select=id,laptop_id,customer_name,customer_phone,rental_start_date,rental_end_date,status,deposit_amount&order=updated_at.desc&limit=5000`) : Promise.resolve([]);
+    },
     listOrdersByGroupId: (groupId) => groupId
       ? request(`rental_orders?order_group_id=eq.${encodeURIComponent(groupId)}&select=*&order=created_at.asc&limit=30`)
       : Promise.resolve([]),
