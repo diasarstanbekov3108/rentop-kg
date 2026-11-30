@@ -422,8 +422,12 @@ function archaControls(order) {
     const videoStatus = videoAccepted
       ? `<div class="manager-return-step is-ready"><b>✓ 2. Видео возврата принято</b><small>Можно принять ноутбук только после фактической передачи.</small></div>`
       : `<div class="manager-return-step"><b>2. Примите видео возврата</b><small>Откройте видео клиента в разделе документов и проверьте комплект.</small></div>`;
-    const finalStatus = !destinationReady ? 'Сначала отправьте клиенту адрес.' : !videoAccepted ? 'Далее примите видео возврата.' : '3. Получите ноутбук лично и нажмите кнопку ниже.';
-    return `<section class="manager-return-handoff"><h3>Возврат: передача ноутбука</h3><p><strong>Способ:</strong> ${escape(method)}. ${details}</p>${destinationStatus}${destinationForm}${videoStatus}<div class="manager-return-step"><b>${finalStatus}</b></div><div class="manager-actions"><button class="secondary" data-confirm-return-collected="${order.id}" ${videoAccepted && destinationReady ? '' : 'disabled'}>Ноутбук получен физически</button></div></section>`;
+    const normalCompletion = videoAccepted && destinationReady;
+    const finalStatus = !destinationReady ? 'Сначала отправьте клиенту адрес.' : normalCompletion ? '3. Получите ноутбук лично и нажмите кнопку ниже.' : 'Видео не загружено. Если ноутбук уже получен и проверен лично, используйте исключение ниже с обязательной фиксацией причины.';
+    const noVideoException = !videoAccepted && destinationReady
+      ? `<div class="manager-return-step"><b>Исключение: ноутбук уже принят без видео клиента</b><small>Используйте только когда сотрудник Rentop лично получил и осмотрел устройство. Это сразу завершит аренду и освободит ноутбук; причина и состояние останутся в журнале заявки.</small><label>Состояние после личного осмотра <span>обязательно</span><textarea data-return-no-video-condition maxlength="2000" placeholder="Например: ноутбук, экран и зарядка проверены лично; повреждений и недостачи нет."></textarea></label><label>Почему видео отсутствует <span>обязательно</span><textarea data-return-no-video-reason maxlength="1000" placeholder="Например: клиент передал ноутбук лично, но не загрузил видео возврата."></textarea></label><button class="danger" data-complete-return-without-video="${order.id}">Принять лично без видео и завершить аренду</button></div>`
+      : '';
+    return `<section class="manager-return-handoff"><h3>Возврат: передача ноутбука</h3><p><strong>Способ:</strong> ${escape(method)}. ${details}</p>${destinationStatus}${destinationForm}${videoStatus}<div class="manager-return-step"><b>${finalStatus}</b></div><div class="manager-actions"><button class="secondary" data-confirm-return-collected="${order.id}" ${normalCompletion ? '' : 'disabled'}>Ноутбук получен физически</button></div>${noVideoException}</section>`;
   }
   return '';
 }
@@ -904,6 +908,7 @@ ordersEl.addEventListener('click', async event => {
   const createExtensionPayment = event.target.closest('[data-create-extension-payment]');
   const approveFreeExtension = event.target.closest('[data-approve-free-extension]');
   const confirmReturnCollected = event.target.closest('[data-confirm-return-collected]');
+  const completeReturnWithoutVideo = event.target.closest('[data-complete-return-without-video]');
   const saveReturnHandoff = event.target.closest('[data-save-return-handoff]');
   const confirmReplacementExchange = event.target.closest('[data-confirm-replacement-exchange]');
   const rejectExtension = event.target.closest('[data-reject-extension]');
@@ -940,8 +945,8 @@ ordersEl.addEventListener('click', async event => {
   const settleEarlyReturn = event.target.closest('[data-settle-early-return]');
   const archiveDraft = event.target.closest('[data-archive-draft]');
   const button = event.target.closest('[data-document], [data-order-action]');
-  if (!rejectAll && !createPayment && !createReservationPayment && !createBalancePayment && !createExtensionPayment && !approveFreeExtension && !confirmReturnCollected && !saveReturnHandoff && !confirmReplacementExchange && !rejectExtension && !revokePayment && !manualPayment && !prepareArcha && !recordArchaReservation && !markLockerLoaded && !markDeliveryDispatched && !sendDeliveryMessage && !archaSmsSent && !manualPickupCode && !manualReturnCode && !confirmCourierReturnDropoff && !prepareArchaReturn && !completeReturn && !adminClose && !cancelUnissuedOrder && !replacePrepaymentLaptop && !offerPrepaymentReplacement && !adminIncident && !adminResolveIncident && !adminOfferIncidentReplacement && !markTestOrder && !deleteTestOrder && !saveAsset && !saveRegistry && !saveAgreedRentalPrice && !issuePromo && !resolveSupport && !replySupport && !offerAlternativeSecurity && !decideAlternativeSecurity && !settleEarlyReturn && !archiveDraft && !button) return;
-  const target = rejectAll || createPayment || createReservationPayment || createBalancePayment || createExtensionPayment || approveFreeExtension || confirmReturnCollected || saveReturnHandoff || confirmReplacementExchange || rejectExtension || revokePayment || manualPayment || prepareArcha || recordArchaReservation || markLockerLoaded || markDeliveryDispatched || sendDeliveryMessage || archaSmsSent || manualPickupCode || manualReturnCode || confirmCourierReturnDropoff || prepareArchaReturn || completeReturn || adminClose || cancelUnissuedOrder || replacePrepaymentLaptop || offerPrepaymentReplacement || adminIncident || adminResolveIncident || adminOfferIncidentReplacement || markTestOrder || deleteTestOrder || saveAsset || saveRegistry || saveAgreedRentalPrice || issuePromo || resolveSupport || replySupport || offerAlternativeSecurity || decideAlternativeSecurity || settleEarlyReturn || archiveDraft || button;
+  if (!rejectAll && !createPayment && !createReservationPayment && !createBalancePayment && !createExtensionPayment && !approveFreeExtension && !confirmReturnCollected && !completeReturnWithoutVideo && !saveReturnHandoff && !confirmReplacementExchange && !rejectExtension && !revokePayment && !manualPayment && !prepareArcha && !recordArchaReservation && !markLockerLoaded && !markDeliveryDispatched && !sendDeliveryMessage && !archaSmsSent && !manualPickupCode && !manualReturnCode && !confirmCourierReturnDropoff && !prepareArchaReturn && !completeReturn && !adminClose && !cancelUnissuedOrder && !replacePrepaymentLaptop && !offerPrepaymentReplacement && !adminIncident && !adminResolveIncident && !adminOfferIncidentReplacement && !markTestOrder && !deleteTestOrder && !saveAsset && !saveRegistry && !saveAgreedRentalPrice && !issuePromo && !resolveSupport && !replySupport && !offerAlternativeSecurity && !decideAlternativeSecurity && !settleEarlyReturn && !archiveDraft && !button) return;
+  const target = rejectAll || createPayment || createReservationPayment || createBalancePayment || createExtensionPayment || approveFreeExtension || confirmReturnCollected || completeReturnWithoutVideo || saveReturnHandoff || confirmReplacementExchange || rejectExtension || revokePayment || manualPayment || prepareArcha || recordArchaReservation || markLockerLoaded || markDeliveryDispatched || sendDeliveryMessage || archaSmsSent || manualPickupCode || manualReturnCode || confirmCourierReturnDropoff || prepareArchaReturn || completeReturn || adminClose || cancelUnissuedOrder || replacePrepaymentLaptop || offerPrepaymentReplacement || adminIncident || adminResolveIncident || adminOfferIncidentReplacement || markTestOrder || deleteTestOrder || saveAsset || saveRegistry || saveAgreedRentalPrice || issuePromo || resolveSupport || replySupport || offerAlternativeSecurity || decideAlternativeSecurity || settleEarlyReturn || archiveDraft || button;
   if (target.disabled) return;
   const feedback = target.closest('.manager-order')?.querySelector('[data-order-feedback]');
   const showFeedback = (text, type = '') => { if (!feedback) return; feedback.textContent = text; feedback.className = `manager-order-feedback${type ? ` is-${type}` : ''}`; feedback.hidden = !text; };
@@ -1028,6 +1033,15 @@ ordersEl.addEventListener('click', async event => {
     if (!window.confirm('Подтвердить, что ноутбук физически получен? После этого останется итоговый осмотр и акт.')) return;
     payload = { action:'confirm_return_collected', orderId:confirmReturnCollected.dataset.confirmReturnCollected };
     successMessage = 'Физическое получение отмечено. Проведите итоговый осмотр.';
+  } else if (completeReturnWithoutVideo) {
+    const card = completeReturnWithoutVideo.closest('.manager-order');
+    const returnConditionNote = card?.querySelector('[data-return-no-video-condition]')?.value?.trim() || '';
+    const reason = card?.querySelector('[data-return-no-video-reason]')?.value?.trim() || '';
+    if (returnConditionNote.length < 10) { showFeedback('Опишите результат личного осмотра: состояние ноутбука, зарядка и комплектность.', 'error'); return; }
+    if (reason.length < 10) { showFeedback('Кратко укажите, почему видео от клиента отсутствует.', 'error'); return; }
+    if (!window.confirm('Подтвердить: ноутбук уже получен и осмотрен лично, а клиентское видео отсутствует? Аренда будет завершена и ноутбук станет доступен. Причина сохранится в журнале.')) return;
+    payload = { action:'complete_return_without_customer_video', orderId:completeReturnWithoutVideo.dataset.completeReturnWithoutVideo, returnConditionNote, reason };
+    successMessage = 'Личный приём без видео зафиксирован. Аренда завершена, ноутбук освобождён.';
   } else if (saveReturnHandoff) {
     const card = saveReturnHandoff.closest('.manager-order');
     const destinationAddress = card?.querySelector('[data-return-destination-address]')?.value?.trim() || '';
@@ -1222,7 +1236,7 @@ ordersEl.addEventListener('click', async event => {
     if (payload.action === 'reject_all_documents') orders.forEach(order => { if (order.id === payload.orderId) order.documents.forEach(document => { if (document.status === 'pending_review') { document.status = 'rejected'; document.reviewer_note = payload.note; } }); });
     if (payload.action === 'review_document') orders.forEach(order => order.documents.forEach(document => { if (document.id === payload.documentId) { document.status = result.document?.status || payload.status; document.reviewer_note = payload.note || document.reviewer_note; if (result.order?.status) order.status = result.order.status; } }));
     if (payload.action === 'advance_order') { const order = orders.find(item => item.id === payload.orderId); if (order) order.status = result.order?.status || payload.nextStatus; }
-    if (payload.action === 'complete_return_acceptance') { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
+    if (['complete_return_acceptance', 'complete_return_without_customer_video'].includes(payload.action)) { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
     if (payload.action === 'create_bakai_payment') { const order = orders.find(item => item.id === payload.orderId); if (order) order.payment = result.payment; }
     if (payload.action === 'create_reservation_bakai_payment') { const order = orders.find(item => item.id === payload.orderId); if (order) { order.reservationPayment = result.payment; order.payment = result.payment; } }
     if (payload.action === 'create_balance_bakai_payment') { const order = orders.find(item => item.id === payload.orderId); if (order) { order.balancePayment = result.payment; order.payment = result.payment; } }

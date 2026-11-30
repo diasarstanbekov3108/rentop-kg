@@ -860,6 +860,25 @@ export default async function handler(request, response) {
       await database.createEvent({ order_id:order.id, event_type:'manager_confirmed_physical_return_collection_from_web', actor_type:'manager', metadata:{ return_method:order.return_method, manager_phone:session.phone } });
       return reply(response, 200, { ok:true, order:updated, message:'Физическое получение отмечено. Теперь проведите итоговый осмотр и акт.' });
     }
+    if (payload.action === 'complete_return_without_customer_video') {
+      const order = await database.getOrder(String(payload.orderId || ''));
+      const returnConditionNote = String(payload.returnConditionNote || '').trim().replace(/\s+/g, ' ').slice(0, 2000);
+      const reason = String(payload.reason || '').trim().replace(/\s+/g, ' ').slice(0, 1000);
+      if (!order) return reply(response, 404, { error:'Заявка не найдена.' });
+      if (order.status !== 'awaiting_return_collection') return reply(response, 409, { error:'Это исключение доступно только пока заявка ожидает физический возврат.' });
+      if (['customer_courier','self_delivery'].includes(order.return_method) && String(order.return_destination_address || '').trim().length < 8) return reply(response, 409, { error:'Сначала зафиксируйте адрес, куда клиент передал ноутбук.' });
+      if (returnConditionNote.length < 10) return reply(response, 400, { error:'Опишите результат личного осмотра: состояние ноутбука, зарядка и комплектность.' });
+      if (reason.length < 10) return reply(response, 400, { error:'Укажите, почему видео клиента отсутствует.' });
+      const documents = await database.listOrderDocuments(order.id);
+      const returnVideo = documents.find(document => document.kind === 'return_video');
+      if (returnVideo?.status === 'accepted') return reply(response, 409, { error:'Видео возврата уже принято. Используйте обычный сценарий приёмки.' });
+      const returnedAt = new Date().toISOString();
+      const updated = await database.updateOrder(order.id, { status:'completed', return_condition_note:returnConditionNote, returned_at:returnedAt });
+      const returnRequests = (await database.listCustomerRequests(order.id)).filter(request => request.kind === 'early_return' && ['open','in_progress'].includes(request.status));
+      await Promise.all(returnRequests.map(request => database.updateCustomerRequest(request.id, { status:'resolved', resolved_at:returnedAt })));
+      await database.createEvent({ order_id:order.id, event_type:'manager_completed_return_without_customer_video_from_web', actor_type:'manager', metadata:{ previous_status:order.status, return_condition_note:returnConditionNote, reason, accepted_at:returnedAt, manager_phone:session.phone, return_method:order.return_method, resolved_return_requests:returnRequests.map(request => request.id) } });
+      return reply(response, 200, { ok:true, order:updated, message:'Личный приём без видео зафиксирован. Аренда завершена, ноутбук снова доступен.' });
+    }
     if (payload.action === 'mark_return_access_sent') {
       return reply(response, 409, { error:'Код возврата ARCHA POINT отправляет напрямую клиенту. Этап видео откроет сам клиент после получения SMS.' });
     }
