@@ -794,6 +794,30 @@ export default async function handler(request, response) {
       await database.createEvent({ order_id:order.id, event_type:'manager_marked_delivery_dispatched_from_web', actor_type:'manager', metadata:{ delivery_address:order.delivery_address, preferred_time:order.delivery_preferred_time, dispatch_mode:dispatchMode } });
       return reply(response, 200, { ok:true, order:updated, message:dispatchMode === 'third_party_courier' ? 'Передача стороннему курьеру отмечена. Клиент увидит статус «Ноутбук в пути» и подтвердит получение после передачи.' : 'Передача курьеру Rentop отмечена. Клиент увидит статус «Ноутбук в пути» и подтвердит получение после передачи.' });
     }
+    if (payload.action === 'manager_start_rental_after_delivery') {
+      const order = await database.getOrder(String(payload.orderId || ''));
+      const reason = String(payload.reason || '').trim().replace(/\s+/g, ' ').slice(0, 700);
+      const startedAt = new Date(String(payload.startedAt || ''));
+      if (!order || order.delivery_type !== 'delivery' || order.status !== 'awaiting_pickup' || String(order.locker_status || '') !== 'delivery_dispatched') return reply(response, 409, { error:'Ручной запуск доступен только для уже переданной курьерской доставки.' });
+      if (reason.length < 5) return reply(response, 400, { error:'Укажите понятную причину ручного запуска — минимум 5 символов.' });
+      if (Number.isNaN(startedAt.getTime()) || startedAt.getTime() > Date.now() + 10 * 60_000 || startedAt.getTime() < Date.now() - 7 * 86_400_000) return reply(response, 400, { error:'Укажите фактическое время передачи: не позже чем на 10 минут вперёд и не старше 7 дней.' });
+      const documents = await database.listOrderDocuments(order.id);
+      const issueVideo = documents.find(document => document.kind === 'issue_video' && document.status === 'accepted');
+      if (!issueVideo) return reply(response, 409, { error:'Сначала откройте и примите видео выдачи клиента. Ручной запуск без этого доказательства недоступен.' });
+      const rentalStartedAt = startedAt.toISOString();
+      const rentalEndsAt = new Date(startedAt.getTime() + Math.max(1, Number(order.rental_days) || 1) * 86_400_000).toISOString();
+      const updated = await database.updateOrder(order.id, { status:'in_use', locker_status:'manager_confirmed_delivery', rental_started_at:rentalStartedAt, rental_ends_at:rentalEndsAt });
+      let smsSent = false;
+      if (config.nikitaSms.enabled) {
+        try {
+          const formatter = new Intl.DateTimeFormat('ru-RU', { timeZone:TIME_ZONE, day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit' });
+          await createNikitaSmsClient(config.nikitaSms).send({ phone:order.customer_phone, text:`RENTOP.KG: получение по заявке ${String(order.id).slice(0, 8).toUpperCase()} подтверждено менеджером. Аренда началась ${formatter.format(startedAt)} и действует до ${formatter.format(new Date(rentalEndsAt))} (Бишкек).` });
+          smsSent = true;
+        } catch (error) { console.error('Manager rental-start SMS failed:', error.message); }
+      }
+      await database.createEvent({ order_id:order.id, event_type:'manager_started_rental_after_verified_delivery_from_web', actor_type:'manager', metadata:{ rental_started_at:rentalStartedAt, rental_ends_at:rentalEndsAt, reason, issue_video_document_id:issueVideo.id, manager_phone:session.phone, sms_sent:smsSent } });
+      return reply(response, 200, { ok:true, order:updated, message:smsSent ? 'Аренда начата, а клиенту отправлено SMS с точным сроком возврата.' : 'Аренда начата. SMS клиенту не отправлен, но точный срок уже виден в личном кабинете.' });
+    }
     if (payload.action === 'mark_archa_access_sent' || payload.action === 'send_manual_pickup_code') {
       const order = await database.getOrder(String(payload.orderId || ''));
       if (!order || order.delivery_type !== 'arca_locker' || order.status !== 'awaiting_pickup') return reply(response, 409, { error:'Код ARCHA POINT доступен только для выдачи через постамат после закладки ноутбука.' });
