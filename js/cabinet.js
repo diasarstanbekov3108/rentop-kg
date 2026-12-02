@@ -805,11 +805,14 @@ function actionPanel(order) {
   const returnMethod = openReturn?.return_method || order.return_method;
   if (order.status === 'awaiting_return_reservation') {
     const courierToLocker = returnMethod === 'arca_courier';
+    const returnCodeSent = returnMethod === 'arca_locker' && order.locker_status === 'return_access_sent';
     const selectedLocker = escape(order.return_locker_address || order.locker_address || 'из вашей заявки');
     const personalInstructions = `<p>Вы выбрали постамат: <strong>${selectedLocker}</strong>. Rentop сначала подтвердит, что возврат через постамат доступен для этой заявки, и направит отдельную инструкцию.</p><p>Не используйте PIN выдачи для возврата и не идите к постамату, пока не получите подтверждение от Rentop.</p>`;
     const courierInstructions = `<p>Выбран возврат курьером ARCHA POINT в постамат <strong>${selectedLocker}</strong>. Менеджер согласует дальнейшие шаги и время передачи. До подтверждения Rentop не передавайте ноутбук курьеру.</p>`;
+    if (returnCodeSent) return `${documents}<section class="cabinet-pickup-flow is-ready"><strong>Код возврата отправлен</strong><p>Rentop направил вам код возврата отдельно. Не передавайте его третьим лицам. Подтвердите получение кода, чтобы открыть шаг с видео возврата и закладкой ноутбука.</p><div class="cabinet-actions"><button class="cabinet-action" data-return-access-received="${order.id}">Код получен — перейти к возврату</button><button class="cabinet-action ghost" data-panel="support" data-order="${order.id}">Проблема с кодом</button></div></section>`;
     return `${documents}<section class="cabinet-pickup-flow"><strong>Согласовываем возврат</strong>${courierToLocker ? courierInstructions : personalInstructions}<div class="cabinet-actions"><span class="cabinet-request-state is-info">Ожидаем подтверждение дальнейших шагов от Rentop.</span><button class="cabinet-action ghost" data-panel="support" data-order="${order.id}">Уточнить возврат</button>${whatsapp}</div></section>`;
   }
+  if (order.status === 'awaiting_return_collection' && returnMethod === 'arca_locker') return `${documents}<section class="cabinet-pickup-flow"><strong>Ноутбук помещён в ячейку</strong><p>Спасибо. Rentop проверит ваше видео, заберёт ноутбук из постамата и проведёт осмотр комплекта. Аренда завершится только после этой проверки.</p><div class="cabinet-actions"><span class="cabinet-request-state is-info">Сейчас ничего дополнительно делать не нужно.</span><button class="cabinet-action ghost" data-panel="support" data-order="${order.id}">Проблема с возвратом</button></div></section>`;
   if (order.status === 'awaiting_return_dropoff') {
     const returnVideoReady = Boolean(returnVideo && returnVideo.status !== 'rejected');
     const returnAction = returnVideoReady

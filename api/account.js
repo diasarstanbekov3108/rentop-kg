@@ -598,8 +598,10 @@ export default async function handler(request, response) {
         if (!returnVideo) return json(response, 409, { error:'Сначала прикрепите короткое видео состояния ноутбука и комплекта.' });
         if (returnVideo.status === 'rejected') return json(response, 409, { error:'Видео возврата отклонено менеджером. Откройте заявку, посмотрите причину и прикрепите новое видео.' });
         const returnedAt = new Date().toISOString();
-        const updated = await database.updateOrder(order.id, { status:'returned', locker_status:'returned', returned_at:returnedAt });
-        await database.createEvent({ order_id:order.id, event_type:'customer_confirmed_return_dropoff_from_cabinet', actor_type:'customer', metadata:{ return_method:'arca_locker' } });
+        // Closing a locker is a deposit, not Rentop's physical receipt.
+        // The rental remains active until the laptop is retrieved and inspected.
+        const updated = await database.updateOrder(order.id, { status:'awaiting_return_collection', locker_status:'return_deposited', returned_at:returnedAt });
+        await database.createEvent({ order_id:order.id, event_type:'customer_confirmed_archa_return_deposited_from_cabinet', actor_type:'customer', metadata:{ return_method:'arca_locker' } });
         return json(response, 200, { ok:true, order:updated, message:'Отметка сохранена. Менеджер проверит видео, заберёт ноутбук и завершит аренду после осмотра.' });
       }
       if (payload.action === 'submit_feedback') {

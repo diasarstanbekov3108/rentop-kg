@@ -935,6 +935,26 @@ export default async function handler(request, response) {
       await database.createEvent({ order_id:order.id, event_type:'manager_confirmed_physical_return_collection_from_web', actor_type:'manager', metadata:{ return_method:order.return_method, manager_phone:session.phone } });
       return reply(response, 200, { ok:true, order:updated, message:'Физическое получение отмечено. Теперь проведите итоговый осмотр и акт.' });
     }
+    if (payload.action === 'complete_archa_locker_return') {
+      const order = await database.getOrder(String(payload.orderId || ''));
+      const returnConditionNote = String(payload.returnConditionNote || '').trim().replace(/\s+/g, ' ').slice(0, 2000);
+      const collectionMethod = ['rentop_courier','third_party_courier'].includes(String(payload.collectionMethod || '')) ? String(payload.collectionMethod) : '';
+      const collectorNote = String(payload.collectorNote || '').trim().replace(/\s+/g, ' ').slice(0, 1000);
+      if (!order) return reply(response, 404, { error:'Заявка не найдена.' });
+      if (order.status !== 'awaiting_return_collection' || order.return_method !== 'arca_locker' || order.locker_status !== 'return_deposited') return reply(response, 409, { error:'Эта заявка не ожидает забора из ячейки ARCHA POINT.' });
+      if (returnConditionNote.length < 3) return reply(response, 400, { error:'Опишите состояние ноутбука после физического осмотра.' });
+      if (!collectionMethod) return reply(response, 400, { error:'Укажите, кто забрал ноутбук из постамата.' });
+      if (collectionMethod === 'third_party_courier' && collectorNote.length < 3) return reply(response, 400, { error:'Для стороннего курьера зафиксируйте данные курьера или номер заказа.' });
+      const documents = await database.listOrderDocuments(order.id);
+      const returnVideo = documents.find(document => document.kind === 'return_video');
+      if (returnVideo?.status !== 'accepted') return reply(response, 409, { error:'Сначала откройте и примите видео возврата клиента.' });
+      const returnedAt = new Date().toISOString();
+      const updated = await database.updateOrder(order.id, { status:'completed', locker_status:'returned_collected', return_condition_note:returnConditionNote, returned_at:returnedAt });
+      const returnRequests = (await database.listCustomerRequests(order.id)).filter(request => request.kind === 'early_return' && ['open','in_progress'].includes(request.status));
+      await Promise.all(returnRequests.map(request => database.updateCustomerRequest(request.id, { status:'resolved', resolved_at:returnedAt })));
+      await database.createEvent({ order_id:order.id, event_type:'manager_completed_archa_locker_return_after_collection_from_web', actor_type:'manager', metadata:{ return_condition_note:returnConditionNote, collection_method:collectionMethod, collector_note:collectorNote || null, accepted_at:returnedAt, manager_phone:session.phone, resolved_return_requests:returnRequests.map(request => request.id) } });
+      return reply(response, 200, { ok:true, order:updated, message:'Забор из постамата и физический осмотр зафиксированы. Аренда завершена.' });
+    }
     if (payload.action === 'complete_return_without_customer_video') {
       const order = await database.getOrder(String(payload.orderId || ''));
       const returnConditionNote = String(payload.returnConditionNote || '').trim().replace(/\s+/g, ' ').slice(0, 2000);
