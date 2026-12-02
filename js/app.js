@@ -30,6 +30,7 @@ let submitInFlight = false;
 let catalogReady = false;
 let catalogRenderVersion = 0;
 let pendingFilterFrame = null;
+let pendingFilterFallback = null;
 let catalogOpening = false;
 let catalogOpenRequested = false;
 let archaSelectionMode = false;
@@ -761,8 +762,21 @@ function changeCatalogPage(direction) {
 function filterAndSearch() {
   const version = ++catalogRenderVersion;
   if (pendingFilterFrame) cancelAnimationFrame(pendingFilterFrame);
+  if (pendingFilterFallback) window.clearTimeout(pendingFilterFallback);
 
-  pendingFilterFrame = requestAnimationFrame(() => {
+  // iOS Safari can occasionally postpone a requestAnimationFrame after a
+  // page was restored from the background.  The catalogue then stayed blank
+  // even though its data had already arrived.  Render once through whichever
+  // callback runs first, with a short timer as a safe fallback.
+  let rendered = false;
+  const render = () => {
+    if (rendered) return;
+    rendered = true;
+    pendingFilterFrame = null;
+    if (pendingFilterFallback) {
+      window.clearTimeout(pendingFilterFallback);
+      pendingFilterFallback = null;
+    }
     if (!catalogReady || version !== catalogRenderVersion) return;
 
     const nextItems = laptops.filter(laptop => {
@@ -776,7 +790,9 @@ function filterAndSearch() {
     if (version !== catalogRenderVersion) return;
     filteredLaptops = nextItems;
     updateCatalogView(true);
-  });
+  };
+  pendingFilterFrame = requestAnimationFrame(render);
+  pendingFilterFallback = window.setTimeout(render, 240);
 }
 
 function getDailyRate(laptop) {
