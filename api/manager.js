@@ -145,7 +145,7 @@ function archaMessage(order, laptop, mode = 'issue') {
   const location = mode === 'return' ? order.return_locker_address : order.locker_address;
   const title = mode === 'return' ? 'ВОЗВРАТ RENTOP.KG' : 'ВЫДАЧА RENTOP.KG';
   const asset = [laptop?.title || laptop?.name || '—', laptop?.serial_number ? `S/N ${laptop.serial_number}` : '', laptop?.inventory_code ? `Инв. ${laptop.inventory_code}` : ''].filter(Boolean).join(' · ');
-  if (mode === 'return') return `${title}\nЗаявка: ${reference}\nКлиент: ${order.customer_name || '—'}\nТелефон: ${order.customer_phone || '—'}\nПостамат возврата: ${location || '—'}\nНоутбук: ${asset}\n\nВ кабинете ARCHA POINT создайте C2P «Терминал → Адрес» для возврата на Rentop. Укажите терминал возврата, получателя и адрес Rentop. Придумайте свободный 6-значный штрихкод. После создания возьмите код открытия из «Дополнительно» и отправьте его клиенту. На терминале клиент выбирает «Оставить заказ», вводит этот код, помещает ноутбук, закрывает ячейку и завершает действие.`;
+  if (mode === 'return') return `${title}\nЗаявка Rentop: ${reference}\nНоутбук: ${asset}\n\nПОЛЯ В ARCHA POINT\nТип: C2P «Терминал → Адрес»\nОтправитель: ${order.customer_name || '—'}\nТелефон отправителя: ${order.customer_phone || '—'}\nТерминал отправления: ${location || '—'}\nПолучатель / контрагент: Rentop\nАдрес получателя Rentop: ${order.return_destination_address || 'НЕ ЗАПОЛНЕН — сначала сохраните адрес в Rentop'}\n${order.return_destination_note ? `Ориентир: ${order.return_destination_note}\n` : ''}Сумма: 0 или пусто\nE-mail и перевозчик: пусто, если не нужны\n\nМЕСТА\n• Добавьте 1 место: ноутбук, зарядка и комплект.\n• Укажите вес и габариты.\n• Придумайте свободный уникальный штрихкод из 6 цифр. Это СЛУЖЕБНЫЙ код для оформления/забора, не код клиента.\n\nДОПОЛНИТЕЛЬНО\nПосле создания откройте «Дополнительно» и скопируйте «Код открытия». Это единственный код, который получает клиент.\n\nЧТО ДЕЛАЕТ КЛИЕНТ\n1. Загружает видео состояния в Rentop.\n2. На терминале выбирает «Оставить заказ».\n3. Вводит КОД ОТКРЫТИЯ, а не штрихкод.\n4. Кладёт комплект, закрывает ячейку и подтверждает действие в Rentop.\n\nПОСЛЕ ЗАКЛАДКИ\nПримите видео, заберите ноутбук как сотрудник Rentop, осмотрите его и только затем завершите аренду. Не создавайте дубль, если код или терминал не сработал.`;
   return `${title}\nЗаявка: ${reference}\nФИО: ${order.customer_name || '—'}\nТелефон: ${order.customer_phone || '—'}\nПостамат: ${location || '—'}\nНоутбук: ${asset}\nСрок аренды: ${order.rental_start_date || '—'} — ${order.rental_end_date || '—'}\n\nArchaPoint → «Отправления» → B2C «Интернет-магазин → Постамат». Контрагент: Rentop; получатель, телефон и терминал — из заявки. Сумма пусто/0; e-mail и перевозчик пусто, если не нужны. Во вкладке «Места» добавьте один комплект с ноутбуком и зарядкой, но ячейку вручную не назначайте. Придумайте свободный 6-значный штрихкод для закладки и сохраните его в Rentop. PIN/QR клиенту доступен только после физической закладки.`;
 }
 
@@ -888,13 +888,15 @@ export default async function handler(request, response) {
     if (payload.action === 'prepare_archa_return_handoff') {
       const order = await database.getOrder(String(payload.orderId || ''));
       if (!order || order.status !== 'awaiting_return_reservation' || !['arca_locker', 'arca_courier'].includes(order.return_method)) return reply(response, 409, { error:'Нет активного запроса на возврат через постамат.' });
+      if (order.return_method === 'arca_locker' && String(order.return_destination_address || '').trim().length < 8) return reply(response, 409, { error:'Сначала сохраните точный адрес Rentop для C2P-возврата.' });
       const laptop = await database.getLaptop(order.laptop_id);
       await database.createEvent({ order_id:order.id, event_type:'manager_prepared_archa_return_handoff_from_web', actor_type:'manager', metadata:{ locker:order.return_locker_address } });
       return reply(response, 200, { ok:true, message:archaMessage(order, laptop, 'return') });
     }
     if (payload.action === 'save_return_handoff') {
       const order = await database.getOrder(String(payload.orderId || ''));
-      if (!order || order.status !== 'awaiting_return_collection' || !['customer_courier','self_delivery'].includes(order.return_method)) return reply(response, 409, { error:'Адрес приёма нужен только для самопривоза или курьерской службы клиента на этапе согласования возврата.' });
+      const maySaveLockerReturnAddress = order?.status === 'awaiting_return_reservation' && order.return_method === 'arca_locker';
+      if (!order || (!maySaveLockerReturnAddress && (order.status !== 'awaiting_return_collection' || !['customer_courier','self_delivery'].includes(order.return_method)))) return reply(response, 409, { error:'Адрес приёма сейчас недоступен для этой заявки.' });
       const destinationAddress = String(payload.destinationAddress || '').trim().slice(0, 500);
       const destinationNote = String(payload.destinationNote || '').trim().slice(0, 1000);
       if (destinationAddress.length < 8) return reply(response, 400, { error:'Укажите полный адрес приёма — не менее 8 символов.' });
@@ -907,7 +909,7 @@ export default async function handler(request, response) {
       // for the cabinet refresh or guess whether the address was agreed.
       let smsSent = false;
       let smsFailed = false;
-      if (config.nikitaSms.enabled) {
+      if (!maySaveLockerReturnAddress && config.nikitaSms.enabled) {
         const note = destinationNote ? ` Инструкции: ${destinationNote}` : '';
         try {
           await createNikitaSmsClient(config.nikitaSms).send({
