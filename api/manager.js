@@ -1001,7 +1001,11 @@ export default async function handler(request, response) {
       const now = new Date().toISOString();
       const updated = await database.updateOrder(order.id, order.return_method === 'arca_courier'
         ? { status:'awaiting_return_dropoff', locker_status:'return_courier_code_sent', return_access_code:code, return_access_sent_at:now, return_contact_phone:courierPhone }
-        : { locker_status:'return_access_sent', return_access_code:code, return_access_sent_at:now });
+        // The manager has sent the return PIN directly, so the customer can
+        // immediately record the return video and use the locker. Do not add a
+        // redundant "I received the PIN" click that can leave a real return
+        // stuck outside Rentop.
+        : { status:'awaiting_return_dropoff', locker_status:'return_access_sent', return_access_code:code, return_access_sent_at:now });
       await database.createEvent({ order_id:order.id, event_type:'manager_sent_manual_archa_return_code_from_web', actor_type:'manager', metadata:{ recipient:'arca_courier' === order.return_method ? 'courier' : 'customer' } });
       return reply(response, 200, { ok:true, order:updated });
     }
