@@ -70,6 +70,7 @@ let pendingManagerPhone = '';
 let isChiefAdmin = false;
 let mobileNavScrollY = 0;
 let mobileOrderScrollY = 0;
+let mobileOrderStartAtTop = false;
 let activeLoad = null;
 const transientOrderMessages = new Map();
 let openOrderDetails = new Set();
@@ -583,6 +584,7 @@ function render() {
   const scrollPosition = window.scrollY;
   const selectedOrderBeforeRender = String(selectedOrderId || '');
   const selectedOrderScrollTop = ordersEl.querySelector('.manager-order.is-selected')?.scrollTop || 0;
+  const resetSelectedOrderScroll = mobileOrderStartAtTop;
   openOrderDetails = new Set([...ordersEl.querySelectorAll('.manager-order-details[open]')].map(item => item.closest('[data-manager-order]')?.dataset.managerOrder).filter(Boolean));
   const list = visibleOrders();
   const compactMobileQueue = window.matchMedia('(max-width: 760px)').matches;
@@ -754,7 +756,8 @@ function render() {
     window.scrollTo({ top:scrollPosition, behavior:'auto' });
     if (String(selectedOrderId || '') !== selectedOrderBeforeRender) return;
     const selectedOrder = ordersEl.querySelector('.manager-order.is-selected');
-    if (selectedOrder) selectedOrder.scrollTop = selectedOrderScrollTop;
+    if (selectedOrder) selectedOrder.scrollTop = resetSelectedOrderScroll ? 0 : selectedOrderScrollTop;
+    mobileOrderStartAtTop = false;
   });
 }
 
@@ -920,14 +923,15 @@ ordersEl?.addEventListener('change', event => {
 });
 ordersEl.addEventListener('click', async event => {
   const closeOrder = event.target.closest('[data-close-manager-order]');
-  if (closeOrder) { setMobileOrderView(false); selectedOrderId = ''; render(); return; }
+  if (closeOrder) { setMobileOrderView(false); selectedOrderId = ''; mobileOrderStartAtTop = true; render(); return; }
   const explicitOpen = event.target.closest('[data-open-manager-order]');
-  if (explicitOpen?.dataset.openManagerOrder) { selectedOrderId = explicitOpen.dataset.openManagerOrder; setMobileOrderView(true); render(); return; }
+  if (explicitOpen?.dataset.openManagerOrder) { selectedOrderId = explicitOpen.dataset.openManagerOrder; mobileOrderStartAtTop = true; setMobileOrderView(true); render(); return; }
   const replacementOpen = event.target.closest('[data-open-replacement-picker]');
   if (replacementOpen?.dataset.openReplacementPicker) { openReplacementPicker(replacementOpen.dataset.openReplacementPicker); return; }
   const queueSelection = event.target.closest('[data-select-order]');
   if (queueSelection && !queueSelection.disabled && queueSelection.dataset.selectOrder) {
     selectedOrderId = queueSelection.dataset.selectOrder;
+    mobileOrderStartAtTop = true;
     render();
     return;
   }
