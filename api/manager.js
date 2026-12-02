@@ -111,6 +111,22 @@ async function invoiceOrders(database, order) {
   const grouped = await database.listOrdersByGroupId(order.order_group_id).catch(() => []);
   return grouped.length ? grouped : [order];
 }
+async function notifyCustomerAboutInvoice(config, database, order, payment, label = 'счёт') {
+  if (!config.nikitaSms?.enabled || !order?.customer_phone || !payment?.amount) return false;
+  const reference = String(order.id || '').slice(0, 8).toUpperCase();
+  try {
+    await createNikitaSmsClient(config.nikitaSms).send({
+      phone:order.customer_phone,
+      text:`RENTOP.KG: документы по заявке ${reference} проверены. ${label} на ${Number(payment.amount).toLocaleString('ru-RU')} сом готов в личном кабинете. Откройте QR и оплатите, чтобы мы начали подготовку выдачи.`
+    });
+    await database.createEvent({ order_id:order.id, event_type:'customer_sms_invoice_ready_from_manager', actor_type:'system', metadata:{ payment_id:payment.id || null, purpose:payment.purpose || 'rental', amount:Number(payment.amount), channel:'sms' } });
+    return true;
+  } catch (error) {
+    // QR creation must remain successful even if the notification provider is unavailable.
+    console.error('Invoice-ready SMS failed:', error.message);
+    return false;
+  }
+}
 async function mapWithConcurrency(items, limit, mapper) {
   const result = new Array(items.length);
   let cursor = 0;
@@ -1039,12 +1055,13 @@ export default async function handler(request, response) {
         expires_at:new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
       });
       await Promise.all(groupedOrders.map(item => database.createEvent({ order_id:item.id, event_type:'bakai_qr_created_from_web', actor_type:'manager', metadata:{ operation_id:operationId, amount, rental_amount:rentalAmount, deposit_amount:depositAmount, rental_and_deposit_amount:rentalAndDepositAmount, delivery_fee:deliveryFee, delivery_charge_mode:deliveryChargeMode, order_group_id:order.order_group_id || null, order_ids:groupedOrders.map(grouped => grouped.id) } }).catch(error => console.error('Bakai payment audit event failed:', error.message))));
+      await notifyCustomerAboutInvoice(config, database, order, payment, 'счёт на аренду');
       return reply(response, 201, { ok:true, payment });
     }
     if (payload.action === 'create_reservation_bakai_payment') {
       const order = await database.getOrder(String(payload.orderId || ''));
       if (!order || order.status !== 'awaiting_payment') return reply(response, 409, { error:'Предоплату можно выставить только после проверки документов и до полной оплаты.' });
-      if (String(order.rental_start_date || '') <= bishkekDate()) return reply(response, 409, { error:'На дату начала аренды сегодня или раньше предоплата для брони недоступна. Выставьте полный QR на аренду и залог перед физической закладкой в постамат.' });
+      if (String(order.rental_start_date || '') <= bishkekDate()) return reply(response, 409, { error:'На дату начала аренды сегодня или раньше предоплата для брони недоступна. Выставьте полный QR на аренду и залог перед выдачей.' });
       const groupedOrders = await invoiceOrders(database, order);
       if (groupedOrders.some(item => item.status !== 'awaiting_payment')) return reply(response, 409, { error:'Не все позиции заказа готовы к предоплате.' });
       const groupPayments = (await Promise.all(groupedOrders.map(item => database.listOrderPayments(item.id).catch(() => [])))).flat();
@@ -1059,6 +1076,7 @@ export default async function handler(request, response) {
       const qr = await generateBakaiQr(config, { operationId, amount, comment, ttlHours:24 });
       const payment = await database.createOrderPayment({ order_id:order.id, purpose:'reservation', provider:'bakai', operation_id:operationId, amount, currency_id:417, comment, qr_image:qr.qrImage || null, qr_image_with_frame:qr.qrImageWithFrame || null, qr_link:qr.qrLink || null, bank_payload:{ source:'manager_reservation_invoice', breakdown:{ rental_amount:rentalTotal, reservation_amount:amount, remaining_rental_amount:Math.max(0, rentalTotal - amount), items:groupedOrders.map(item => ({ order_id:item.id, laptop_id:item.laptop_id, rental_amount:Number(item.total_amount || 0) })), order_group_id:order.order_group_id || null, order_ids:groupedOrders.map(item => item.id) } }, status:'awaiting_payment', expires_at:new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() });
       await Promise.all(groupedOrders.map(item => database.createEvent({ order_id:item.id, event_type:'bakai_reservation_qr_created_from_web', actor_type:'manager', metadata:{ operation_id:operationId, amount, order_group_id:order.order_group_id || null } })));
+      await notifyCustomerAboutInvoice(config, database, order, payment, 'счёт на предоплату для брони');
       return reply(response, 201, { ok:true, payment });
     }
     if (payload.action === 'create_balance_bakai_payment') {
@@ -1083,6 +1101,7 @@ export default async function handler(request, response) {
       const qr = await generateBakaiQr(config, { operationId, amount, comment, ttlHours:24 });
       const payment = await database.createOrderPayment({ order_id:order.id, purpose:'balance', provider:'bakai', operation_id:operationId, amount, currency_id:417, comment, qr_image:qr.qrImage || null, qr_image_with_frame:qr.qrImageWithFrame || null, qr_link:qr.qrLink || null, bank_payload:{ source:'manager_balance_invoice', breakdown:{ rental_amount:rentalBalance, reservation_amount:Number(reservation.amount || 0), deposit_amount:depositAmount, delivery_fee:deliveryFee, delivery_charge_mode:deliveryChargeMode, order_group_id:order.order_group_id || null, order_ids:groupedOrders.map(item => item.id) } }, status:'awaiting_payment', expires_at:new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() });
       await Promise.all(groupedOrders.map(item => database.createEvent({ order_id:item.id, event_type:'bakai_balance_qr_created_from_web', actor_type:'manager', metadata:{ operation_id:operationId, amount, reservation_amount:Number(reservation.amount || 0), order_group_id:order.order_group_id || null } })));
+      await notifyCustomerAboutInvoice(config, database, order, payment, 'счёт на остаток аренды');
       return reply(response, 201, { ok:true, payment });
     }
     if (payload.action === 'create_extension_bakai_payment') {
@@ -1104,6 +1123,7 @@ export default async function handler(request, response) {
       const payment = await database.createOrderPayment({ order_id:order.id, request_id:extension.id, purpose:'extension', proposed_return_date:extension.proposed_return_date, provider:'bakai', operation_id:operationId, amount, currency_id:417, comment, qr_image:qr.qrImage || null, qr_image_with_frame:qr.qrImageWithFrame || null, qr_link:qr.qrLink || null, status:'awaiting_payment', expires_at:new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() });
       await database.updateCustomerRequest(extension.id, { status:'in_progress', estimated_amount:amount });
       await database.createEvent({ order_id:order.id, event_type:'bakai_extension_qr_created_from_web', actor_type:'manager', metadata:{ operation_id:operationId, amount, request_id:extension.id, request_kind:extension.kind, proposed_return_date:extension.proposed_return_date } });
+      await notifyCustomerAboutInvoice(config, database, order, payment, extension.kind === 'replacement' ? 'счёт на доплату за замену' : 'счёт на продление аренды');
       return reply(response, 201, { ok:true, payment });
     }
     if (payload.action === 'approve_free_extension') {

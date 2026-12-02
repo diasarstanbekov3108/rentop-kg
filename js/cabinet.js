@@ -22,7 +22,7 @@ const paymentDialog = document.getElementById('cabinet-payment-dialog');
 const paymentDialogQr = document.getElementById('cabinet-payment-dialog-qr');
 const paymentDialogAmount = document.getElementById('cabinet-payment-dialog-amount');
 const paymentDialogExpiry = document.getElementById('cabinet-payment-dialog-expiry');
-const paymentDialogLink = document.getElementById('cabinet-payment-dialog-link');
+const paymentDialogDownload = document.getElementById('cabinet-payment-dialog-download');
 const cabinetTopik = document.getElementById('cabinet-topik');
 const cabinetTopikToggle = document.getElementById('cabinet-topik-toggle');
 const cabinetTopikClose = document.getElementById('cabinet-topik-close');
@@ -192,6 +192,19 @@ const dateTime = (value, options = {}) => {
   if (!parsed) return '—';
   try { return new Intl.DateTimeFormat('ru-RU', options).format(parsed); } catch { return '—'; }
 };
+function rentalDaysLabel(order) {
+  const stated = Number(order?.rental_days || 0);
+  const start = Date.parse(`${order?.rental_start_date || ''}T00:00:00Z`);
+  const end = Date.parse(`${order?.rental_end_date || ''}T00:00:00Z`);
+  const days = stated > 0 ? stated : Number.isFinite(start) && Number.isFinite(end) ? Math.max(1, Math.round((end - start) / 86_400_000)) : 0;
+  if (!days) return '';
+  return `${days} ${days % 10 === 1 && days % 100 !== 11 ? 'день' : [2,3,4].includes(days % 10) && ![12,13,14].includes(days % 100) ? 'дня' : 'дней'}`;
+}
+function rentalTermLabel(order) {
+  const duration = rentalDaysLabel(order);
+  if (order.rental_started_at && order.rental_ends_at) return `${moment(order.rental_started_at)} — ${moment(order.rental_ends_at)} (Бишкек) · ${duration}`;
+  return `${date(order.rental_start_date)} — ${date(order.rental_end_date)}${duration ? ` · ${duration}` : ''}`;
+}
 function bishkekIsoDate() {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone:'Asia/Bishkek', year:'numeric', month:'2-digit', day:'2-digit' })
     .formatToParts(new Date())
@@ -292,10 +305,6 @@ function openPaymentDialog(payment) {
   paymentDialogQr.src = image;
   paymentDialogAmount.textContent = `${Number(payment.amount || 0).toLocaleString('ru-RU')} сом`;
   paymentDialogExpiry.textContent = `Счёт действует до ${expires}`;
-  if (paymentDialogLink) {
-    paymentDialogLink.hidden = !payment.qr_link;
-    if (payment.qr_link) paymentDialogLink.href = payment.qr_link;
-  }
   paymentDialog.hidden = false;
   syncBodyScrollLock();
 }
@@ -304,7 +313,6 @@ function closePaymentDialog() {
   if (!paymentDialog) return;
   paymentDialog.hidden = true;
   if (paymentDialogQr) paymentDialogQr.removeAttribute('src');
-  if (paymentDialogLink) { paymentDialogLink.hidden = true; paymentDialogLink.removeAttribute('href'); }
   syncBodyScrollLock();
   activePaymentOrderId = '';
   if (paymentPollingTimer) window.clearInterval(paymentPollingTimer);
@@ -557,7 +565,7 @@ function paymentPanel(order) {
       const rawImage = String(balance.qr_image || balance.qr_image_with_frame || '');
       const image = rawImage && !rawImage.startsWith('data:') && !rawImage.startsWith('http') ? `data:image/png;base64,${rawImage}` : rawImage;
       const expires = dateTime(balance.expires_at, { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' });
-      return `<section class="cabinet-payment"><div><strong>Бронь подтверждена · оплатите остаток</strong><span>Предоплата ${Number(reservation.amount || 0).toLocaleString('ru-RU')} сом учтена</span></div><p>К выдаче осталось оплатить <b>${Number(balance.amount || due).toLocaleString('ru-RU')} сом</b>. Ноутбук уже закреплён за вами; после оплаты менеджер подготовит выдачу.</p>${image ? `<button class="cabinet-action cabinet-payment-open" type="button" data-open-payment="${escape(order.id)}">Оплатить остаток по QR</button>` : ''}${balance.qr_link ? `<a class="cabinet-action cabinet-payment-link secondary" href="${escape(balance.qr_link)}" target="_blank" rel="noopener">Открыть платёжную ссылку Банка</a>` : ''}<small>QR действует до ${escape(expires)}.</small></section>`;
+      return `<section class="cabinet-payment"><div><strong>Бронь подтверждена · оплатите остаток</strong><span>Предоплата ${Number(reservation.amount || 0).toLocaleString('ru-RU')} сом учтена</span></div><p>К выдаче осталось оплатить <b>${Number(balance.amount || due).toLocaleString('ru-RU')} сом</b>. Ноутбук уже закреплён за вами; после оплаты менеджер подготовит выдачу.</p>${image ? `<button class="cabinet-action cabinet-payment-open" type="button" data-open-payment="${escape(order.id)}">Открыть QR для оплаты</button>` : ''}<small>QR действует до ${escape(expires)}.</small></section>`;
     }
     return `<section class="cabinet-payment success"><div><strong>✓ Бронь подтверждена</strong><span>Предоплата ${Number(reservation.amount || 0).toLocaleString('ru-RU')} сом принята</span></div><p>Ноутбук закреплён за вами на выбранные даты. Перед выдачей менеджер подготовит отдельный QR на остаток: ориентировочно ${due.toLocaleString('ru-RU')} сом (аренда и возвратный залог).</p></section>`;
   }
@@ -578,7 +586,7 @@ function paymentPanel(order) {
   const rawImage = String(payment.qr_image || payment.qr_image_with_frame || '');
   const image = rawImage && !rawImage.startsWith('data:') && !rawImage.startsWith('http') ? `data:image/png;base64,${rawImage}` : rawImage;
   const expires = dateTime(payment.expires_at, { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' });
-  return `<section class="cabinet-payment"><div><strong>${isExtension ? 'Оплата продления' : isReservationPayment ? 'Предоплата для брони' : 'Оплата аренды и залога'}</strong><span>${Number(payment.amount || 0).toLocaleString('ru-RU')} сом · до ${escape(expires)}</span></div><p>${isReservationPayment ? 'После подтверждения этой предоплаты ноутбук будет закреплён за вами на выбранные даты. Остаток аренды и возвратный залог оплачиваются отдельным QR только перед выдачей.' : image ? 'Нажмите «Оплатить по QR»: код откроется крупно на весь экран. Платёжная ссылка Банка доступна как дополнительный способ, но её поддержка зависит от приложения банка.' : 'Банк создал ссылку на QR. Откройте её в поддерживаемом банковском приложении или попросите менеджера перевыпустить счёт.'} Не переводите сумму вручную на другие реквизиты.</p>${documentNotice}${image ? `<button class="cabinet-action cabinet-payment-open" type="button" data-open-payment="${escape(order.id)}">${isReservationPayment ? 'Оплатить предоплату по QR' : 'Оплатить по QR'}</button>` : ''}${payment.qr_link ? `<a class="cabinet-action cabinet-payment-link secondary" href="${escape(payment.qr_link)}" target="_blank" rel="noopener">Открыть платёжную ссылку Банка</a>` : ''}</section>`;
+  return `<section class="cabinet-payment"><div><strong>${isExtension ? 'Оплата продления' : isReservationPayment ? 'Предоплата для брони' : 'Оплата аренды и залога'}</strong><span>${Number(payment.amount || 0).toLocaleString('ru-RU')} сом · до ${escape(expires)}</span></div><p>${isReservationPayment ? 'После подтверждения этой предоплаты ноутбук будет закреплён за вами на выбранные даты. Остаток аренды и возвратный залог оплачиваются отдельным QR только перед выдачей.' : image ? 'Откройте QR, чтобы отсканировать его банковским приложением на другом устройстве или скачать картинку и загрузить её в приложение банка.' : 'QR-код ещё не сформирован. Попросите менеджера перевыпустить счёт.'} Не переводите сумму вручную на другие реквизиты.</p>${documentNotice}${image ? `<button class="cabinet-action cabinet-payment-open" type="button" data-open-payment="${escape(order.id)}">${isReservationPayment ? 'Открыть QR предоплаты' : 'Открыть QR для оплаты'}</button>` : ''}</section>`;
 }
 function openReceiptPrintWindow(order) {
   if (!order) return;
@@ -984,7 +992,7 @@ function orderDetailsMarkup(order) {
   const state = order.delivery_type === 'delivery' && order.status === 'awaiting_pickup'
     ? { ...baseState, title:'Ноутбук в пути', text:order.delivery_dispatch_mode === 'third_party_courier' ? 'Ноутбук передан сторонней курьерской службе. Перед отправкой с вами свяжутся для уточнения, а примерно за 10 минут до приезда предупредят. Подтвердите получение только после фактической передачи ноутбука.' : 'Ноутбук передан курьеру Rentop. Перед отправкой с вами свяжутся для уточнения, а примерно за 10 минут до приезда предупредят. Подтвердите получение только после фактической передачи ноутбука.' }
     : baseState;
-  const rentalTerm = order.rental_started_at && order.rental_ends_at ? `${moment(order.rental_started_at)} — ${moment(order.rental_ends_at)} (Бишкек)` : `${date(order.rental_start_date)} — ${date(order.rental_end_date)}`;
+  const rentalTerm = rentalTermLabel(order);
   const laptopImage = String(order.laptop_image || '').trim();
   const visual = laptopImage ? `<img class="cabinet-rental-image" src="${escape(laptopImage)}" alt="${escape(order.laptop_title || 'Ноутбук Rentop')}">` : '<span class="cabinet-rental-image cabinet-rental-image-placeholder" aria-hidden="true">▱</span>';
   const isCompleted = order.status === 'completed';
@@ -1100,7 +1108,7 @@ function showRentals(orders, phone, profile = null, whatsappUrl = '', smsRequire
     const state = order.delivery_type === 'delivery' && order.status === 'awaiting_pickup'
       ? { ...baseState, title:'Ноутбук в пути', text:order.delivery_dispatch_mode === 'third_party_courier' ? 'Ноутбук передан сторонней курьерской службе. Перед отправкой с вами свяжутся для уточнения, а примерно за 10 минут до приезда предупредят. Подтвердите получение только после фактической передачи ноутбука.' : 'Ноутбук передан курьеру Rentop. Перед отправкой с вами свяжутся для уточнения, а примерно за 10 минут до приезда предупредят. Подтвердите получение только после фактической передачи ноутбука.' }
       : baseState;
-    const rentalTerm = order.rental_started_at && order.rental_ends_at ? `${moment(order.rental_started_at)} — ${moment(order.rental_ends_at)} (Бишкек)` : `${date(order.rental_start_date)} — ${date(order.rental_end_date)}`;
+    const rentalTerm = rentalTermLabel(order);
     const laptopImage = String(order.laptop_image || '').trim();
     const visual = laptopImage ? `<img class="cabinet-rental-image" src="${escape(laptopImage)}" alt="${escape(order.laptop_title || 'Ноутбук Rentop')}">` : '<span class="cabinet-rental-image cabinet-rental-image-placeholder" aria-hidden="true">▱</span>';
     const journey = ['Заявка', 'Оплата', 'Подготовка', order.delivery_type === 'arca_locker' ? 'Выдача' : 'Доставка'];
@@ -1620,6 +1628,14 @@ document.addEventListener('change', event => {
 document.getElementById('cabinet-document-viewer-close')?.addEventListener('click', closeDocumentViewer);
 documentViewer?.addEventListener('click', event => { if (event.target === documentViewer) closeDocumentViewer(); });
 document.getElementById('cabinet-payment-dialog-close')?.addEventListener('click', closePaymentDialog);
+paymentDialogDownload?.addEventListener('click', () => {
+  const source = paymentDialogQr?.currentSrc || paymentDialogQr?.src;
+  if (!source) return;
+  const link = document.createElement('a');
+  link.href = source;
+  link.download = `rentop-qr-${activePaymentOrderId || 'payment'}.png`;
+  link.click();
+});
 paymentDialog?.addEventListener('click', event => { if (event.target === paymentDialog) closePaymentDialog(); });
 document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (!documentViewer?.hidden) closeDocumentViewer(); if (!paymentDialog?.hidden) closePaymentDialog(); });
 window.addEventListener('beforeunload', event => {
