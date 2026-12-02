@@ -473,7 +473,7 @@ section {
 }
 
 .availability-status.is-busy {
-  color: #fbbf24;
+  color: #ff6b6b;
 }
 
 .availability-status.is-soon {
@@ -2404,7 +2404,7 @@ html.is-replacement-handoff .replacement-handoff{display:flex}
 .b2b-modal-dialog { overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
 html.is-model-handoff,html.is-model-handoff body{overflow:hidden!important}
 html.is-model-handoff #model-handoff{display:flex}
-@media(max-width:768px){.catalog-browser .specs-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0}.catalog-browser .specs-list li{display:grid;gap:2px;min-width:0;margin:0;padding:6px;border:1px solid rgba(75,160,196,.28);border-radius:7px;background:rgba(5,25,40,.54);font-size:10px;line-height:1.18;overflow-wrap:anywhere}.catalog-browser .specs-list li span{color:#7fcce4;font-size:9px}}
+@media(max-width:768px){.catalog-browser .specs-list{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0}.catalog-browser .specs-list li{display:grid;gap:2px;min-width:0;margin:0;padding:6px;border:1px solid rgba(75,160,196,.28);border-radius:7px;background:rgba(5,25,40,.54);font-size:10px;line-height:1.18;overflow-wrap:anywhere}.catalog-browser .specs-list li span{color:#7fcce4;font-size:9px}}
 @media (max-width:640px) {
   .b2b-modal { place-items:start center; align-content:start; padding:max(8px, env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom)); overflow:hidden; }
   .b2b-modal-dialog { width:100%; max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); border-radius:16px; }

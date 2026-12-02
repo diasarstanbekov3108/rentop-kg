@@ -283,12 +283,11 @@ export function createSupabaseApi(config) {
       const bishkekToday = new Intl.DateTimeFormat('en-CA', { timeZone:'Asia/Bishkek', year:'numeric', month:'2-digit', day:'2-digit' }).format(new Date());
       const physicalHoldScope = `rental_orders?select=id,status,rental_start_date,rental_end_date&or=(laptop_id.eq.${encodeURIComponent(laptopId)},replacement_pending_laptop_id.eq.${encodeURIComponent(laptopId)})` +
         `${excludeOrder}&rental_end_date=lte.${encodeURIComponent(bishkekToday)}&status=in.(${physicalStatusList})&limit=1`;
-      const [active, held, physicalHold] = await Promise.all([
+      const [active, physicalHold] = await Promise.all([
         request(`${scope}&status=in.(reserved,confirmed,awaiting_archa_reservation,awaiting_locker_loading,awaiting_pickup,issued,in_use,return_requested,awaiting_return_reservation,awaiting_return_dropoff,awaiting_return_collection,returned,incident,replacement_pending)&limit=1`),
-        request(`${scope}&status=eq.awaiting_payment&hold_expires_at=gt.${encodeURIComponent(new Date().toISOString())}&limit=1`),
         request(physicalHoldScope)
       ]);
-      return active?.[0] || held?.[0] || physicalHold?.[0] || null;
+      return active?.[0] || physicalHold?.[0] || null;
     },
     claimWebhookUpdate: (updateId) => request('telegram_webhook_updates?on_conflict=update_id', {
       method: 'POST',

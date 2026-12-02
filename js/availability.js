@@ -82,11 +82,12 @@ export function rangesOverlap(startDate, endDate, otherStart, otherEnd) {
   return startDate < otherEnd && endDate > otherStart;
 }
 
-export function isBlockingRental(order, now = new Date()) {
+export function isBlockingRental(order) {
   if (!order) return false;
-  if (BLOCKING_RENTAL_STATUSES.has(order.status)) return true;
-  if (order.status !== 'awaiting_payment' || !order.hold_expires_at) return false;
-  return new Date(order.hold_expires_at).getTime() > now.getTime();
+  // An invoice or uploaded documents are not a reservation.  A laptop is
+  // blocked only after Rentop has actually received a payment (including a
+  // paid reservation), so another customer can still request it meanwhile.
+  return BLOCKING_RENTAL_STATUSES.has(order.status);
 }
 
 function isAwaitingPhysicalReturn(order, today) {
