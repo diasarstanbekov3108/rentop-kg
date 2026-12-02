@@ -305,8 +305,36 @@ function openPaymentDialog(payment) {
   paymentDialogQr.src = image;
   paymentDialogAmount.textContent = `${Number(payment.amount || 0).toLocaleString('ru-RU')} сом`;
   paymentDialogExpiry.textContent = `Счёт действует до ${expires}`;
+  if (paymentDialogDownload) paymentDialogDownload.textContent = supportsQrImageShare() ? 'Сохранить в Фото / Галерею' : 'Скачать QR как изображение';
   paymentDialog.hidden = false;
   syncBodyScrollLock();
+}
+
+function supportsQrImageShare() {
+  return Boolean(navigator.share && window.File && navigator.canShare?.({ files:[new File([''], 'qr.png', { type:'image/png' })] }));
+}
+
+async function saveOrShareQrImage() {
+  const source = paymentDialogQr?.currentSrc || paymentDialogQr?.src;
+  if (!source) return;
+  const filename = `rentop-qr-${activePaymentOrderId || 'payment'}.png`;
+  if (supportsQrImageShare()) {
+    try {
+      const response = await fetch(source);
+      if (!response.ok) throw new Error('Не удалось подготовить изображение QR.');
+      const image = new File([await response.blob()], filename, { type:'image/png' });
+      await navigator.share({ files:[image], title:'QR-счёт Rentop', text:'Сохраните QR-код для оплаты аренды.' });
+      return;
+    } catch (error) {
+      // Closing the iOS/Android share sheet is a normal cancellation, not an
+      // instruction to silently put another copy into the Downloads folder.
+      if (error?.name === 'AbortError') return;
+    }
+  }
+  const link = document.createElement('a');
+  link.href = source;
+  link.download = filename;
+  link.click();
 }
 
 function closePaymentDialog() {
@@ -1631,14 +1659,7 @@ document.addEventListener('change', event => {
 document.getElementById('cabinet-document-viewer-close')?.addEventListener('click', closeDocumentViewer);
 documentViewer?.addEventListener('click', event => { if (event.target === documentViewer) closeDocumentViewer(); });
 document.getElementById('cabinet-payment-dialog-close')?.addEventListener('click', closePaymentDialog);
-paymentDialogDownload?.addEventListener('click', () => {
-  const source = paymentDialogQr?.currentSrc || paymentDialogQr?.src;
-  if (!source) return;
-  const link = document.createElement('a');
-  link.href = source;
-  link.download = `rentop-qr-${activePaymentOrderId || 'payment'}.png`;
-  link.click();
-});
+paymentDialogDownload?.addEventListener('click', () => { void saveOrShareQrImage(); });
 paymentDialog?.addEventListener('click', event => { if (event.target === paymentDialog) closePaymentDialog(); });
 document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (!documentViewer?.hidden) closeDocumentViewer(); if (!paymentDialog?.hidden) closePaymentDialog(); });
 window.addEventListener('beforeunload', event => {
