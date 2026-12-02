@@ -82,6 +82,9 @@ const isPrepaymentReplacementMode = () => Boolean(prepaymentReplacementContext?.
 function finishReplacementHandoff() {
   document.documentElement.classList.remove('is-replacement-handoff');
 }
+function finishModelHandoff() {
+  document.documentElement.classList.remove('is-model-handoff');
+}
 
 // Каталог показывает небольшой набор за раз: это избавляет мобильный экран
 // от бесконечной ленты, но сохраняет доступ ко всем моделям.
@@ -1145,6 +1148,7 @@ async function openOrderModal(id, { deliveryType = 'delivery' } = {}) {
 
   modal.classList.add('active');
   setOrderModalScrollLock(true);
+  finishModelHandoff();
   renderBookingCart();
   modal.scrollTop = 0;
   const card = modal.querySelector('.modal-card');
@@ -1686,9 +1690,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   const linkedLaptopId = new URLSearchParams(window.location.search).get('model');
   if (linkedLaptopId && laptops.some(laptop => String(laptop.id) === String(linkedLaptopId))) {
-    // A shared link is for viewing and comparing a model. Opening a booking
-    // form immediately felt like an accidental purchase on mobile.
-    openCatalogForLaptop(Number(linkedLaptopId));
+    openOrderModal(Number(linkedLaptopId));
+  } else if (linkedLaptopId) {
+    finishModelHandoff();
+    openCatalogWithLoading();
   }
   const returnToBooking = new URLSearchParams(window.location.search).get('resume_booking') === '1';
   if (returnToBooking && cabinetSession) {

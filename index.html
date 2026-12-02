@@ -39,12 +39,13 @@
   <link rel="stylesheet" href="css/style.css?v=20261128-catalog-description-wrap-v1">
   <link rel="stylesheet" href="css/premium.css?v=20261123-topik-drag-v1">
   <script>
-    // This runs before the page body paints.  A replacement must never look
-    // like a return to the storefront while its catalogue is being prepared.
+    // These handoffs run before the page body paints. A direct model link
+    // should not flash the storefront before its application is ready.
     try {
       if (sessionStorage.getItem('rentop-prepayment-replacement-v1') || localStorage.getItem('rentop-prepayment-replacement-v1')) {
         document.documentElement.classList.add('is-replacement-handoff');
       }
+      if (new URLSearchParams(window.location.search).get('model')) document.documentElement.classList.add('is-model-handoff');
     } catch (_) { /* Private browsing may not expose storage. */ }
   </script>
 
@@ -84,6 +85,14 @@
       <p>ЗАМЕНА НОУТБУКА</p>
       <h1>Подготавливаем доступные модели…</h1>
       <span>Проверяем вашу заявку, даты аренды и свободные ноутбуки.</span>
+    </div>
+  </section>
+  <section id="model-handoff" class="replacement-handoff" aria-live="assertive" aria-atomic="true">
+    <div class="replacement-handoff-card">
+      <span class="replacement-handoff-spinner" aria-hidden="true"></span>
+      <p>НОУТБУК RENTOP</p>
+      <h1>Открываем выбранный ноутбук…</h1>
+      <span>Подготавливаем карточку, срок аренды и заявку.</span>
     </div>
   </section>
 
@@ -877,6 +886,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script type="module" src="js/app.js?v=20261129-active-rental-lock-v1"></script>
+  <script type="module" src="js/app.js?v=20261202-direct-model-open-v1"></script>
 </body>
 </html>
