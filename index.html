@@ -849,11 +849,6 @@
         </div>
         <p class="calc-breakdown" id="calc-breakdown"></p>
         <p class="calc-discount" id="calc-discount">Без скидки</p>
-        <p class="availability-message" id="rental-availability-message" role="status"></p>
-        <section class="booking-alternatives" id="booking-alternatives" hidden aria-live="polite">
-          <div class="booking-alternatives-head"><div><p>ВАРИАНТЫ НА ЭТИ ДАТЫ</p><h3>Подойдут вместо выбранного</h3></div><span>Свободны</span></div>
-          <div class="booking-alternatives-list" id="booking-alternatives-list"></div>
-        </section>
         <div class="form-group delivery-choice">
           <span class="delivery-choice-label">Как получить ноутбук?</span>
           <input type="hidden" id="delivery-type" name="delivery-type" value="delivery">
@@ -879,6 +874,13 @@
           <label for="user-promo">Персональный промокод <span>необязательно</span></label>
           <input type="text" id="user-promo" inputmode="text" autocomplete="off" maxlength="40" placeholder="Например: RENTOP10-ABC123">
           <p class="form-hint">Только для этого номера и один раз. Скидки суммируются до 40%.</p>
+        </div>
+        <div class="booking-availability-context" aria-live="polite">
+          <p class="availability-message" id="rental-availability-message" role="status"></p>
+          <section class="booking-alternatives" id="booking-alternatives" hidden>
+            <div class="booking-alternatives-head"><div><p>ВАРИАНТЫ НА ЭТИ ДАТЫ</p><h3>Подойдут вместо выбранного</h3></div><span>Свободны</span></div>
+            <div class="booking-alternatives-list" id="booking-alternatives-list"></div>
+          </section>
         </div>
         <button type="submit" class="btn-submit" id="submitBtn">Войти и продолжить</button>
       </form>
