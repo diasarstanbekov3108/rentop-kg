@@ -87,6 +87,25 @@ const financeCache = new Map();
 
 const escape = value => String(value || '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#039;' }[char]));
 const date = value => value ? new Intl.DateTimeFormat('ru-RU', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' }).format(new Date(value)) : '—';
+function notificationLabel(eventType) {
+  const type = String(eventType || '');
+  if (type === 'customer_sms_documents_accepted') return 'Документы приняты';
+  if (type.startsWith('customer_sms_invoice_ready_')) return 'QR-счёт подготовлен';
+  if (type.startsWith('customer_sms_payment_confirmed_')) return 'Оплата подтверждена';
+  if (type.startsWith('customer_sms_extension_rejected_')) return 'Продление отклонено';
+  if (type === 'customer_sms_rental_completed') return 'Аренда завершена';
+  if (type === 'offer_sms_code_sent_from_cabinet') return 'Код подтверждения оферты';
+  if (type === 'rental_exact_deadline_sms_sent_after_pickup') return 'Аренда началась: срок возврата';
+  if (type.includes('pickup') && type.includes('code')) return 'Код получения через постамат';
+  if (type.includes('return') && type.includes('code')) return 'Код возврата через постамат';
+  if (type.includes('return_handoff')) return 'Инструкция по возврату';
+  return 'SMS-уведомление клиенту';
+}
+function notificationHistoryPanel(order) {
+  const notifications = (order.notifications || []).slice(0, 8);
+  if (!notifications.length) return '';
+  return `<details class="manager-section manager-notification-history"><summary><span>История уведомлений</span><small>${notifications.length} SMS</small></summary><div class="manager-notification-list">${notifications.map(event => `<div class="manager-notification-item"><div><strong>✓ ${escape(notificationLabel(event.event_type))}</strong><small>${escape(date(event.created_at))}</small></div><span>Отправлено</span></div>`).join('')}</div></details>`;
+}
 const calendarDate = value => value ? new Intl.DateTimeFormat('ru-RU', { day:'numeric', month:'short', year:'numeric' }).format(new Date(String(value).includes('T') ? value : `${value}T00:00:00Z`)) : '—';
 const paymentBreakdown = payment => {
   const raw = payment?.bank_payload;
@@ -731,10 +750,11 @@ function render() {
     const handoffPanel = archaIssueHandoffPanel(order);
     const documentsPanel = `<section class="manager-section"><h3>Документы</h3><div class="manager-docs">${order.documents.length ? order.documents.map(document => documentCard(document, order.id)).join('') : '<span class="manager-empty">Документы ещё не загружены</span>'}</div></section>`;
     const requestsPanel = order.requests.length ? `<section class="manager-section"><h3>Запросы клиента</h3><div class="manager-requests">${order.requests.map(request => `<div class="manager-request">${escape(request.kind)} · ${escape(request.status)}${request.return_method ? ` · ${escape(request.return_method)}` : ''}${request.return_locker_address ? ` · ${escape(request.return_locker_address)}` : ''}${request.customer_message ? ` · ${escape(request.customer_message)}` : ''}</div>`).join('')}</div></section>` : '';
+    const notificationHistory = notificationHistoryPanel(order);
     const directDocuments = pending ? (compactMobileQueue
       ? `<details class="manager-mobile-stage"><summary>Документы <small>${pending} на проверке</small></summary>${documentsPanel}</details>`
       : documentsPanel) : '';
-    const details = `${pending ? '' : documentsPanel}${offerEvidence}${customerNote}${registry}${agreedPriceAction}${paymentState}${lockerInstruction(order)}${assetTools}${benefitPanel}${loyaltyAction}${earlySettlement}${adminTools}${requestsPanel}`;
+    const details = `${pending ? '' : documentsPanel}${offerEvidence}${customerNote}${registry}${agreedPriceAction}${paymentState}${notificationHistory}${lockerInstruction(order)}${assetTools}${benefitPanel}${loyaltyAction}${earlySettlement}${adminTools}${requestsPanel}`;
     const acceptedReturnVideo = order.documents.some(document => document.kind === 'return_video' && document.status === 'accepted');
     const returnAcceptance = order.status === 'returned'
       ? (acceptedReturnVideo

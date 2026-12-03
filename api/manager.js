@@ -160,6 +160,15 @@ async function notifyCustomerRentalCompleted(config, database, order) {
     metadata:{ returned_at:order.returned_at || new Date().toISOString() }
   });
 }
+function isCustomerNotificationEvent(eventType) {
+  const type = String(eventType || '');
+  return type.startsWith('customer_sms_') || type === 'offer_sms_code_sent_from_cabinet' ||
+    type === 'rental_exact_deadline_sms_sent_after_pickup' ||
+    type === 'manager_sent_manual_archa_pickup_code_from_web' ||
+    type === 'manager_confirmed_archa_pickup_sms_from_web' ||
+    type === 'manager_sent_manual_archa_return_code_from_web' ||
+    type === 'manager_notified_customer_return_handoff_destination_from_web';
+}
 async function mapWithConcurrency(items, limit, mapper) {
   const result = new Array(items.length);
   let cursor = 0;
@@ -271,7 +280,7 @@ export default async function handler(request, response) {
       // dashboard made seven database reads for each order on every 5-second
       // refresh, which could starve the panel right after a document upload.
       const orderIds = orders.map(order => order.id);
-      const [laptops, allDocuments, allRequests, allPayments, allSupportCases, returnHandoffEvents, testOrderEvents, allBenefits] = await Promise.all([
+      const [laptops, allDocuments, allRequests, allPayments, allSupportCases, returnHandoffEvents, testOrderEvents, allBenefits, allOrderEvents] = await Promise.all([
         database.listLaptopsByIds(orders.map(order => order.laptop_id)).catch(() => []),
         database.listOrderDocumentsForOrders(orderIds).catch(() => []),
         database.listCustomerRequestsForOrders(orderIds).catch(() => []),
@@ -279,7 +288,8 @@ export default async function handler(request, response) {
         database.listOrderSupportCasesForOrders(orderIds).catch(() => []),
         database.listOrdersWithEvent(orderIds, 'manager_prepared_archa_return_handoff_from_web').catch(() => []),
         database.listOrdersWithEvent(orderIds, 'chief_admin_marked_test_order_from_web').catch(() => []),
-        database.listBenefitVerificationsForPhones(orders.map(order => order.customer_phone)).catch(() => [])
+        database.listBenefitVerificationsForPhones(orders.map(order => order.customer_phone)).catch(() => []),
+        database.listOrderEventsForOrders(orderIds).catch(() => [])
       ]);
       const by = (items, key) => (items || []).reduce((map, item) => {
         const value = String(item?.[key] || '');
@@ -292,6 +302,7 @@ export default async function handler(request, response) {
       const requestsByOrder = by(allRequests, 'order_id');
       const paymentsByOrder = by(allPayments, 'order_id');
       const supportCasesByOrder = by(allSupportCases, 'order_id');
+      const notificationsByOrder = by((allOrderEvents || []).filter(event => isCustomerNotificationEvent(event.event_type)), 'order_id');
       const benefitsByPhone = by(allBenefits, 'phone');
       const returnHandoffOrders = new Set((returnHandoffEvents || []).map(event => String(event.order_id)));
       const testOrderIds = new Set((testOrderEvents || []).map(event => String(event.order_id)));
@@ -315,6 +326,7 @@ export default async function handler(request, response) {
           payments,
           benefits,
           supportCases,
+          notifications:notificationsByOrder.get(String(order.id)) || [],
           is_test:testOrderIds.has(String(order.id)),
           returnHandoffPrepared:returnHandoffOrders.has(String(order.id))
         };

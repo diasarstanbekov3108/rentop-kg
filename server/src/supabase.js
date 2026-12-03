@@ -365,6 +365,12 @@ export function createSupabaseApi(config) {
     listOrderEvents: (orderId) => request(
       `rental_order_events?order_id=eq.${encodeURIComponent(orderId)}&select=id,event_type,actor_type,actor_telegram_id,metadata,created_at&order=created_at.asc&limit=500`
     ),
+    listOrderEventsForOrders: (orderIds) => {
+      const values = inList(orderIds);
+      return values ? request(
+        `rental_order_events?order_id=in.(${values})&select=order_id,event_type,metadata,created_at&order=created_at.desc&limit=2000`
+      ) : Promise.resolve([]);
+    },
     listInvoiceEventsForOrders: (orderIds) => {
       const values = inList(orderIds);
       return values ? request(
