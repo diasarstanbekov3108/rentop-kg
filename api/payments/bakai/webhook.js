@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { loadConfig } from '../../../server/src/config.js';
 import { createSupabaseApi } from '../../../server/src/supabase.js';
 import { createTelegramApi } from '../../../server/src/telegram.js';
+import { sendCustomerSmsOnce } from '../../../server/src/customer-sms.js';
 
 function extendExactDeadline(currentEnd, oldDate, newDate) {
   if (!currentEnd) return null;
@@ -50,6 +51,29 @@ function paymentPayloadObject(value) {
   } catch {
     return {};
   }
+}
+
+function bishkekDateTime(value) {
+  if (!value) return '';
+  return new Intl.DateTimeFormat('ru-RU', { timeZone:'Asia/Bishkek', day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit' }).format(new Date(value));
+}
+
+async function notifyCustomerPaymentConfirmed(config, database, order, payment) {
+  if (!order || !payment) return false;
+  const reference = String(order.id || '').slice(0, 8).toUpperCase();
+  const amount = Number(payment.amount || 0).toLocaleString('ru-RU');
+  const isExtension = payment.purpose === 'extension';
+  const text = isExtension
+    ? `RENTOP.KG: продление по заявке ${reference} оплачено. Новый срок аренды — до ${bishkekDateTime(order.rental_ends_at) || order.rental_end_date} (Бишкек).`
+    : payment.purpose === 'reservation'
+      ? `RENTOP.KG: предоплата по заявке ${reference} (${amount} сом) подтверждена. Ноутбук закреплён за вами на выбранные даты. Остаток оплаты появится перед выдачей.`
+      : `RENTOP.KG: оплата по заявке ${reference} (${amount} сом) подтверждена. Мы готовим выдачу и сообщим о следующем шаге.`;
+  return sendCustomerSmsOnce({
+    config, database, order,
+    eventType:`customer_sms_payment_confirmed_${payment.id || payment.operation_id || 'unknown'}`,
+    text,
+    metadata:{ payment_id:payment.id || null, purpose:payment.purpose || 'rental', amount:Number(payment.amount) }
+  });
 }
 
 export default async function handler(request, response) {
@@ -109,9 +133,10 @@ export default async function handler(request, response) {
         patch.replacement_pending_laptop_id = replacementLaptop.id;
         patch.replacement_exchange_status = 'awaiting_exchange';
       }
-      await database.updateOrder(order.id, patch);
+      const updatedOrder = await database.updateOrder(order.id, patch);
       if (payment.request_id) await database.updateCustomerRequest(payment.request_id, customerRequest?.kind === 'replacement' ? { status:'in_progress' } : { status:'resolved', resolved_at:now });
       await database.createEvent({ order_id:payment.order_id, event_type:'bakai_extension_payment_confirmed_webhook', actor_type:'bank', metadata:{ operation_id:operationId, elqr_id:bankElqrId, amount, proposed_return_date:payment.proposed_return_date, request_kind:customerRequest?.kind || 'extension', replacement_laptop_id:customerRequest?.replacement_laptop_id || null } }).catch(error => console.error('Bakai extension payment audit failed:', error.message));
+      await notifyCustomerPaymentConfirmed(config, database, updatedOrder || { ...order, ...patch }, payment);
     } else {
       const breakdown = paymentPayloadObject(payment.bank_payload).breakdown || {};
       const groupId = String(breakdown.order_group_id || '').trim();
@@ -134,6 +159,7 @@ export default async function handler(request, response) {
         } else confirmedOrders.push(item);
         await database.createEvent({ order_id:item.id, event_type:payment.purpose === 'reservation' ? 'bakai_reservation_confirmed_webhook' : 'bakai_payment_confirmed_webhook', actor_type:'bank', metadata:{ operation_id:operationId, elqr_id:bankElqrId, amount, purpose:payment.purpose || 'rental', order_group_id:groupId || null, order_ids:paidOrders.map(grouped => grouped.id) } }).catch(error => console.error('Bakai webhook audit event failed:', error.message));
       }
+      if (confirmedOrders.length) await notifyCustomerPaymentConfirmed(config, database, confirmedOrders[0], payment);
       if (confirmedOrders.length && payment.purpose !== 'reservation') await notifyManagerAboutPaidOrder(config, confirmedOrders[0]);
     }
     return reply(response, 200, { ok:true });

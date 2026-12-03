@@ -4,6 +4,7 @@ import { createSupabaseApi } from '../server/src/supabase.js';
 import { verifyBakaiToken, generateBakaiQr, makePaymentOperationId } from '../server/src/bakai.js';
 import { createNikitaSmsClient } from '../server/src/sms.js';
 import { createTelegramApi } from '../server/src/telegram.js';
+import { sendCustomerSmsOnce } from '../server/src/customer-sms.js';
 
 const COOKIE = '__Host-rentop_session';
 const allowedDocumentStates = new Set(['accepted', 'rejected']);
@@ -112,20 +113,52 @@ async function invoiceOrders(database, order) {
   return grouped.length ? grouped : [order];
 }
 async function notifyCustomerAboutInvoice(config, database, order, payment, label = 'счёт') {
-  if (!config.nikitaSms?.enabled || !order?.customer_phone || !payment?.amount) return false;
+  if (!order?.customer_phone || !payment?.amount) return false;
   const reference = String(order.id || '').slice(0, 8).toUpperCase();
-  try {
-    await createNikitaSmsClient(config.nikitaSms).send({
-      phone:order.customer_phone,
-      text:`RENTOP.KG: документы по заявке ${reference} проверены. ${label} на ${Number(payment.amount).toLocaleString('ru-RU')} сом готов в личном кабинете. Откройте QR и оплатите, чтобы мы начали подготовку выдачи.`
-    });
-    await database.createEvent({ order_id:order.id, event_type:'customer_sms_invoice_ready_from_manager', actor_type:'system', metadata:{ payment_id:payment.id || null, purpose:payment.purpose || 'rental', amount:Number(payment.amount), channel:'sms' } });
-    return true;
-  } catch (error) {
-    // QR creation must remain successful even if the notification provider is unavailable.
-    console.error('Invoice-ready SMS failed:', error.message);
-    return false;
-  }
+  const amount = Number(payment.amount).toLocaleString('ru-RU');
+  const isExtension = payment.purpose === 'extension';
+  const text = isExtension
+    ? `RENTOP.KG: по заявке ${reference} подготовлен QR-счёт на продление — ${amount} сом. Откройте личный кабинет и оплатите QR. Новый срок подтвердится после оплаты.`
+    : `RENTOP.KG: ${label} по заявке ${reference} на ${amount} сом готов в личном кабинете. Откройте QR и оплатите, чтобы мы начали подготовку выдачи.`;
+  return sendCustomerSmsOnce({
+    config, database, order,
+    eventType:`customer_sms_invoice_ready_${payment.id || payment.operation_id || 'unknown'}`,
+    text,
+    metadata:{ payment_id:payment.id || null, purpose:payment.purpose || 'rental', amount:Number(payment.amount) }
+  });
+}
+
+function bishkekDateTime(value) {
+  if (!value) return '';
+  return new Intl.DateTimeFormat('ru-RU', { timeZone:TIME_ZONE, day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit' }).format(new Date(value));
+}
+
+async function notifyCustomerPaymentConfirmed(config, database, order, payment) {
+  if (!order || !payment) return false;
+  const reference = String(order.id || '').slice(0, 8).toUpperCase();
+  const amount = Number(payment.amount || 0).toLocaleString('ru-RU');
+  const isExtension = payment.purpose === 'extension';
+  const text = isExtension
+    ? `RENTOP.KG: продление по заявке ${reference} оплачено. Новый срок аренды — до ${bishkekDateTime(order.rental_ends_at) || order.rental_end_date} (Бишкек).`
+    : payment.purpose === 'reservation'
+      ? `RENTOP.KG: предоплата по заявке ${reference} (${amount} сом) подтверждена. Ноутбук закреплён за вами на выбранные даты. Остаток оплаты появится перед выдачей.`
+      : `RENTOP.KG: оплата по заявке ${reference} (${amount} сом) подтверждена. Мы готовим выдачу и сообщим о следующем шаге.`;
+  return sendCustomerSmsOnce({
+    config, database, order,
+    eventType:`customer_sms_payment_confirmed_${payment.id || payment.operation_id || 'unknown'}`,
+    text,
+    metadata:{ payment_id:payment.id || null, purpose:payment.purpose || 'rental', amount:Number(payment.amount) }
+  });
+}
+
+async function notifyCustomerRentalCompleted(config, database, order) {
+  const reference = String(order.id || '').slice(0, 8).toUpperCase();
+  return sendCustomerSmsOnce({
+    config, database, order,
+    eventType:'customer_sms_rental_completed',
+    text:`RENTOP.KG: ноутбук по заявке ${reference} принят и аренда завершена. Спасибо, что выбрали Rentop.`,
+    metadata:{ returned_at:order.returned_at || new Date().toISOString() }
+  });
 }
 async function mapWithConcurrency(items, limit, mapper) {
   const result = new Array(items.length);
@@ -617,6 +650,7 @@ export default async function handler(request, response) {
       if (String(order.return_condition_note || '').trim().length < 3) return reply(response, 409, { error:'Сначала заполните состояние ноутбука после физического осмотра в реестре.' });
       const updated = await database.updateOrder(order.id, { status:'completed', admin_note:`Досрочно завершено: ${reason}` });
       await database.createEvent({ order_id:order.id, event_type:'chief_admin_closed_rental_early_from_web', actor_type:'chief_admin', metadata:{ reason, previous_status:order.status, manager_phone:session.phone } });
+      await notifyCustomerRentalCompleted(config, database, updated);
       return reply(response, 200, { ok:true, order:updated, message:'Аренда досрочно завершена и действие записано в журнал.' });
     }
     if (payload.action === 'review_document') {
@@ -670,6 +704,12 @@ export default async function handler(request, response) {
             // incomplete identity check from being bypassed by the last document.
             updatedOrder = order;
             await database.createEvent({ order_id:order.id, event_type:'documents_accepted_waiting_identity_registry_from_web', actor_type:'manager', metadata:{} }).catch(error => console.error('Manager order audit event failed:', error.message));
+            await sendCustomerSmsOnce({
+              config, database, order,
+              eventType:'customer_sms_documents_accepted',
+              text:`RENTOP.KG: документы по заявке ${String(order.id).slice(0, 8).toUpperCase()} приняты. Менеджер завершает сверку данных; QR-счёт появится в личном кабинете после проверки.`,
+              metadata:{ stage:'documents_accepted' }
+            });
           }
         }
       }
@@ -798,6 +838,7 @@ export default async function handler(request, response) {
       const returnRequests = (await database.listCustomerRequests(order.id)).filter(request => request.kind === 'early_return' && ['open','in_progress'].includes(request.status));
       await Promise.all(returnRequests.map(request => database.updateCustomerRequest(request.id, { status:'resolved', resolved_at:returnedAt })));
       await database.createEvent({ order_id:order.id, event_type:'manager_completed_return_with_acceptance_act_from_web', actor_type:'manager', metadata:{ previous_status:order.status, return_condition_note:returnConditionNote, accepted_at:returnedAt, manager_phone:session.phone, resolved_return_requests:returnRequests.map(request => request.id) } });
+      await notifyCustomerRentalCompleted(config, database, updated);
       return reply(response, 200, { ok:true, order:updated, message:'Приём ноутбука и акт зафиксированы. Аренда завершена.' });
     }
     if (payload.action === 'prepare_archa_handoff') {
@@ -966,6 +1007,7 @@ export default async function handler(request, response) {
       const returnRequests = (await database.listCustomerRequests(order.id)).filter(request => request.kind === 'early_return' && ['open','in_progress'].includes(request.status));
       await Promise.all(returnRequests.map(request => database.updateCustomerRequest(request.id, { status:'resolved', resolved_at:returnedAt })));
       await database.createEvent({ order_id:order.id, event_type:'manager_completed_archa_locker_return_after_collection_from_web', actor_type:'manager', metadata:{ return_condition_note:returnConditionNote, collection_method:collectionMethod, collector_note:collectorNote || null, accepted_at:returnedAt, manager_phone:session.phone, resolved_return_requests:returnRequests.map(request => request.id) } });
+      await notifyCustomerRentalCompleted(config, database, updated);
       return reply(response, 200, { ok:true, order:updated, message:'Забор из постамата и физический осмотр зафиксированы. Аренда завершена.' });
     }
     if (payload.action === 'complete_return_without_customer_video') {
@@ -985,6 +1027,7 @@ export default async function handler(request, response) {
       const returnRequests = (await database.listCustomerRequests(order.id)).filter(request => request.kind === 'early_return' && ['open','in_progress'].includes(request.status));
       await Promise.all(returnRequests.map(request => database.updateCustomerRequest(request.id, { status:'resolved', resolved_at:returnedAt })));
       await database.createEvent({ order_id:order.id, event_type:'manager_completed_return_without_customer_video_from_web', actor_type:'manager', metadata:{ previous_status:order.status, return_condition_note:returnConditionNote, reason, accepted_at:returnedAt, manager_phone:session.phone, return_method:order.return_method, resolved_return_requests:returnRequests.map(request => request.id) } });
+      await notifyCustomerRentalCompleted(config, database, updated);
       return reply(response, 200, { ok:true, order:updated, message:'Личный приём без видео зафиксирован. Аренда завершена, ноутбук снова доступен.' });
     }
     if (payload.action === 'mark_return_access_sent') {
@@ -1205,6 +1248,12 @@ export default async function handler(request, response) {
       const message = reason || 'Продление не согласовано: ноутбук уже забронирован на последующие даты. Нажмите «Подобрать замену / повторить», чтобы сайт показал свободные модели.';
       const updatedRequest = await database.updateCustomerRequest(extension.id, { status:'cancelled', customer_message:message });
       await database.createEvent({ order_id:order.id, event_type:'manager_rejected_extension_from_web', actor_type:'manager', metadata:{ request_id:extension.id, reason:message } });
+      await sendCustomerSmsOnce({
+        config, database, order,
+        eventType:`customer_sms_extension_rejected_${extension.id}`,
+        text:`RENTOP.KG: продление по заявке ${String(order.id).slice(0, 8).toUpperCase()} не согласовано. Причина: ${message} Откройте личный кабинет, чтобы выбрать замену или оформить возврат.`,
+        metadata:{ request_id:extension.id }
+      });
       return reply(response, 200, { ok:true, request:updatedRequest });
     }
     if (payload.action === 'confirm_replacement_exchange') {
@@ -1287,6 +1336,7 @@ export default async function handler(request, response) {
           await database.createEvent({ order_id:item.id, event_type:payment.purpose === 'reservation' ? 'bakai_reservation_manually_confirmed_from_web' : 'bakai_payment_manually_confirmed_from_web', actor_type:'manager', metadata:{ operation_id:payment.operation_id, reference, amount:payment.amount, purpose:payment.purpose || 'rental', order_group_id:groupId || null, order_ids:paidOrders.map(grouped => grouped.id) } }).catch(error => console.error('Manual Bakai payment audit event failed:', error.message));
         }
       }
+      await notifyCustomerPaymentConfirmed(config, database, updatedOrder, updatedPayment);
       return reply(response, 200, { ok:true, payment:updatedPayment, order:updatedOrder });
     }
     return reply(response, 400, { error:'Неизвестное действие.' });
