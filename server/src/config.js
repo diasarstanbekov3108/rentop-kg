@@ -29,9 +29,13 @@ export function loadConfig(env = process.env) {
   if (!['telegram', 'nikita'].includes(otpProvider)) {
     throw new Error('OTP_PROVIDER должен быть telegram или nikita.');
   }
-  const nikitaLogin = env.NIKITA_LOGIN || env.NIKITA_SMS_LOGIN || '';
-  const nikitaPassword = env.NIKITA_PASSWORD || env.NIKITA_SMS_PASSWORD || '';
-  const nikitaSender = env.NIKITA_SENDER_ID || env.NIKITA_SMS_SENDER || '';
+  // Values pasted into Vercel may contain an invisible trailing newline or a
+  // surrounding space. Nikita treats that as a different credential and only
+  // answers with the generic "invalid authorization" status, so normalise
+  // the three plain-text settings at the boundary.
+  const nikitaLogin = String(env.NIKITA_LOGIN || env.NIKITA_SMS_LOGIN || '').trim();
+  const nikitaPassword = String(env.NIKITA_PASSWORD || env.NIKITA_SMS_PASSWORD || '').trim();
+  const nikitaSender = String(env.NIKITA_SENDER_ID || env.NIKITA_SMS_SENDER || '').trim();
   const nikitaOtpChannel = String(env.NIKITA_OTP_CHANNEL || 'sms').trim().toLowerCase();
   if (!['sms', 'whatsapp'].includes(nikitaOtpChannel)) {
     throw new Error('NIKITA_OTP_CHANNEL должен быть sms или whatsapp.');
