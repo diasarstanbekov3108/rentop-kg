@@ -70,6 +70,21 @@ export function createNikitaSmsClient(options) {
     const status = getTag(body, 'status');
     const message = getTag(body, 'message');
     if (status !== '0' && !(test && status === '11')) {
+      // The provider deliberately gives no detail for status 2. Keep a
+      // server-only, non-secret diagnostic trail: it lets us distinguish a
+      // stale/missing Vercel variable from an actual provider-side rejection
+      // without ever exposing the account credentials to a customer response.
+      if (status === '2') {
+        console.warn('Nikita SMS rejected authorization.', {
+          endpoint: config.endpoint,
+          loginConfigured: Boolean(config.login),
+          loginLength: String(config.login || '').length,
+          passwordConfigured: Boolean(config.password),
+          passwordLength: String(config.password || '').length,
+          senderConfigured: Boolean(config.sender),
+          senderLength: String(config.sender || '').length
+        });
+      }
       const error = new Error(`Nikita SMS отклонил запрос (код ${status || 'неизвестен'}): ${message || SEND_STATUS_DESCRIPTION[status] || 'без описания'}`);
       error.providerStatus = status;
       throw error;
