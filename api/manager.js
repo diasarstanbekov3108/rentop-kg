@@ -270,7 +270,7 @@ export default async function handler(request, response) {
       // B2B data are loaded only when their own section is opened; fetching
       // every auxiliary list delayed the queue noticeably on mobile networks.
       const include = new Set(String(request.query?.include || '').split(',').map(value => value.trim()));
-      const [orders, rentableLaptops, promos, b2bLeads, heldDepositOrders] = await Promise.all([
+      const [orders, rentableLaptops, promos, b2bLeads, heldDepositOrders, laptopSales] = await Promise.all([
         // The working panel must stay fast even after months of rentals.
         // Finance has its own historical endpoint, so the live queue only
         // needs a bounded recent window instead of the whole archive.
@@ -278,7 +278,8 @@ export default async function handler(request, response) {
         database.listRentableLaptops(),
         include.has('promos') ? database.listRecentPromos().catch(() => []) : Promise.resolve(null),
         include.has('b2b') ? database.listB2BLeads().catch(() => []) : Promise.resolve(null),
-        database.listOrdersByStatuses(DEPOSIT_HELD_STATUSES).catch(() => [])
+        database.listOrdersByStatuses(DEPOSIT_HELD_STATUSES).catch(() => []),
+        isChiefAdmin ? database.listLaptopSales(120).catch(() => []) : Promise.resolve([])
       ]);
       // Fetch every related row in a small fixed number of requests. The old
       // dashboard made seven database reads for each order on every 5-second
@@ -371,6 +372,7 @@ export default async function handler(request, response) {
         orders:hydrated,
         heldDeposits,
         rentableLaptops,
+        sales:laptopSales,
         ...(promos ? { promos } : {}),
         ...(b2bLeads ? { b2bLeads } : {})
       });
@@ -529,12 +531,15 @@ export default async function handler(request, response) {
       if (!Number.isFinite(saleAmount) || saleAmount <= 0 || saleReference.length < 3 || saleNote.length < 3) return reply(response, 400, { error:'Укажите сумму выкупа, способ/номер оплаты и краткую заметку о сделке.' });
       const laptop = await database.getLaptop(order.laptop_id);
       if (!laptop) return reply(response, 404, { error:'Ноутбук из этой аренды не найден.' });
+      if (await database.getLaptopSaleByOrderId(order.id)) return reply(response, 409, { error:'По этой аренде уже есть запись о продаже. Откройте раздел «Продажи».' });
       const completedAt = new Date().toISOString();
       const condition = `Ноутбук выкуплен клиентом. Сумма: ${saleAmount} сом. Оплата: ${saleReference}. ${saleNote}`;
-      const updated = await database.updateOrder(order.id, { status:'completed', returned_at:completedAt, return_condition_note:condition, admin_note:[String(order.admin_note || '').trim(), condition].filter(Boolean).join('\n') });
+      const sale = await database.createLaptopSale({ order_id:order.id, laptop_id:order.laptop_id, laptop_title:laptop.title || laptop.name || 'Ноутбук Rentop', customer_name:order.customer_name || 'Клиент', customer_phone:order.customer_phone || null, sale_amount:saleAmount, payment_reference:saleReference, note:saleNote, sold_at:completedAt, manager_phone:session.phone });
+      if (!sale) return reply(response, 500, { error:'Не удалось создать отдельную запись о продаже.' });
+      const updated = await database.updateOrder(order.id, { status:'completed', closing_reason:'buyout', returned_at:completedAt, return_condition_note:condition, admin_note:[String(order.admin_note || '').trim(), condition].filter(Boolean).join('\n') });
       await database.updateLaptop(order.laptop_id, { is_visible:false });
-      await database.createEvent({ order_id:order.id, event_type:'manager_recorded_laptop_buyout_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone, sale_amount:saleAmount, sale_reference:saleReference, sale_note:saleNote, laptop_hidden_from_catalog:true, completed_at:completedAt } });
-      return reply(response, 200, { ok:true, order:updated, message:'Выкуп зафиксирован: аренда завершена, а ноутбук снят с витрины и больше не будет доступен для новой аренды.' });
+      await database.createEvent({ order_id:order.id, event_type:'manager_recorded_laptop_buyout_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone, sale_id:sale.id, sale_amount:saleAmount, sale_reference:saleReference, sale_note:saleNote, laptop_hidden_from_catalog:true, completed_at:completedAt } });
+      return reply(response, 200, { ok:true, order:updated, sale, message:'Выкуп сохранён в отдельном разделе «Продажи». Ноутбук снят с витрины и не попадёт в историю завершённых аренд.' });
     }
     if (payload.action === 'create_document_download') {
       const order = await database.getOrder(String(payload.orderId || ''));

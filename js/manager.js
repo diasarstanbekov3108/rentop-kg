@@ -20,6 +20,11 @@ const manualRentalPanel = document.getElementById('manager-manual-rental-panel')
 const manualRentalCloseButton = document.getElementById('manager-manual-rental-close');
 const manualRentalForm = document.getElementById('manager-manual-rental-form');
 const manualRentalLaptop = document.getElementById('manager-manual-rental-laptop');
+const salesOpenButton = document.getElementById('manager-sales-open');
+const sidebarSalesButton = document.getElementById('manager-sidebar-sales');
+const salesPanel = document.getElementById('manager-sales-panel');
+const salesCloseButton = document.getElementById('manager-sales-close');
+const salesList = document.getElementById('manager-sales-list');
 const clearTestOrdersButton = document.getElementById('manager-clear-test-orders');
 const bakaiCheck = document.getElementById('manager-bakai-check');
 const returnAlert = document.getElementById('manager-return-alert');
@@ -69,6 +74,7 @@ let rentableLaptops = [];
 let catalogLaptops = [];
 let managerPromos = [];
 let b2bLeads = [];
+let laptopSales = [];
 // The queue opens on work that still needs attention. Historical orders stay
 // available through “Все”, “Завершённые аренды” and “Отменённые”.
 let filter = 'new';
@@ -422,9 +428,16 @@ function renderPromoManager() {
   }).join('');
 }
 
+function renderSalesManager() {
+  if (!salesList) return;
+  if (!laptopSales.length) { salesList.innerHTML = '<p class="manager-empty">Продаж пока нет. После фиксации выкупа запись появится здесь, а не в истории аренд.</p>'; return; }
+  salesList.innerHTML = laptopSales.map(sale => `<article class="manager-promo-item manager-sale-item"><div><strong>${escape(sale.laptop_title || 'Ноутбук Rentop')}</strong><p><b>${Number(sale.sale_amount || 0).toLocaleString('ru-RU')} сом</b> · ${escape(sale.customer_name || 'Клиент')}${sale.customer_phone ? ` · <a href="tel:${escape(sale.customer_phone)}">${escape(sale.customer_phone)}</a>` : ''}</p><p>Продан ${escape(date(sale.sold_at || sale.created_at))} · оплата: ${escape(sale.payment_reference || 'не указана')} · исходная аренда ${escape(String(sale.order_id || '').slice(0, 8).toUpperCase() || '—')}</p>${sale.note ? `<p>${escape(sale.note)}</p>` : ''}</div></article>`).join('');
+}
+
 function visibleOrders() {
   const query = String(searchInput?.value || '').trim().toLowerCase();
   const filtered = orders.filter(order => {
+    if (order.closing_reason === 'buyout') return false;
     if (query && !`${order.id} ${order.customer_name} ${order.customer_phone} ${order.laptop_title}`.toLowerCase().includes(query)) return false;
     if (filter === 'new') return ['pending_review','awaiting_payment','payment_review','reserved','confirmed','awaiting_archa_reservation','awaiting_locker_loading','awaiting_pickup'].includes(order.status);
     if (filter === 'drafts') return order.status === 'draft';
@@ -433,7 +446,7 @@ function visibleOrders() {
     if (filter === 'loyalty') return order.documents.some(document => document.kind === 'benefit_proof' && document.status === 'pending_review') || order.benefits?.some(benefit => benefit.status === 'pending_review');
     if (filter === 'active') return ['in_use','incident'].includes(order.status);
     if (filter === 'returns') return ['return_requested','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned'].includes(order.status);
-    if (filter === 'completed') return order.status === 'completed';
+    if (filter === 'completed') return order.status === 'completed' && order.closing_reason !== 'buyout';
     if (filter === 'closed') return ['cancelled','rejected'].includes(order.status);
     return true;
   });
@@ -622,10 +635,11 @@ function render() {
   if (!list.some(order => String(order.id) === String(selectedOrderId))) selectedOrderId = compactMobileQueue ? '' : (list[0]?.id || '');
   if (compactMobileQueue && selectedOrderId) setMobileOrderView(true);
   else setMobileOrderView(false);
-  const pendingDocs = orders.reduce((total, order) => total + order.documents.filter(document => document.status === 'pending_review').length, 0);
-  const active = orders.filter(order => ['in_use','incident'].includes(order.status)).length;
-  const returns = orders.filter(order => ['return_requested','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned'].includes(order.status));
-  const fresh = orders.filter(order => ['pending_review','awaiting_payment','payment_review','reserved','confirmed','awaiting_archa_reservation','awaiting_locker_loading','awaiting_pickup'].includes(order.status)).length;
+  const rentalOrders = orders.filter(order => order.closing_reason !== 'buyout');
+  const pendingDocs = rentalOrders.reduce((total, order) => total + order.documents.filter(document => document.status === 'pending_review').length, 0);
+  const active = rentalOrders.filter(order => ['in_use','incident'].includes(order.status)).length;
+  const returns = rentalOrders.filter(order => ['return_requested','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned'].includes(order.status));
+  const fresh = rentalOrders.filter(order => ['pending_review','awaiting_payment','payment_review','reserved','confirmed','awaiting_archa_reservation','awaiting_locker_loading','awaiting_pickup'].includes(order.status)).length;
   // Test applications can deliberately go through a payment scenario, but
   // that is not income. Keep them visible to the founder for cleanup while
   // excluding them from the financial KPI immediately after marking.
@@ -637,7 +651,7 @@ function render() {
   }));
   const revenue = [...paidInvoices.values()].reduce((sum, { payment, order }) => sum + rentalIncomeFromPayment(payment, order), 0);
   const heldDeposits = heldDepositEntries.reduce((sum, entry) => sum + Number(entry.deposit_amount || 0), 0);
-  const stats = [[orders.length,'Всего заявок','all',''],[fresh,'В работе','new',''],[pendingDocs,'Документы на проверке','documents',''],[active,'Активные аренды','active',''],[`${revenue.toLocaleString('ru-RU')} сом`,'Выручка (месяц)','all','revenue'],[`${heldDeposits.toLocaleString('ru-RU')} сом`,'Залоговые средства сейчас','all','held-deposits']];
+  const stats = [[rentalOrders.length,'Всего аренд','all',''],[fresh,'В работе','new',''],[pendingDocs,'Документы на проверке','documents',''],[active,'Активные аренды','active',''],[`${revenue.toLocaleString('ru-RU')} сом`,'Выручка (месяц)','all','revenue'],[`${heldDeposits.toLocaleString('ru-RU')} сом`,'Залоговые средства сейчас','all','held-deposits']];
   statsEl.innerHTML = stats.map(([value,label,key,financeFocus]) => `<button class="manager-stat ${filter === key && !financeFocus ? 'is-active' : ''}" type="button" data-filter="${key}"${financeFocus ? ` data-finance-focus="${financeFocus}"` : ''}><span>${label}</span><strong>${value}</strong></button>`).join('');
   if (returnAlert) {
     const newest = returns[0];
@@ -813,7 +827,7 @@ function hasManagerDraft() {
   // a manager is actively typing or selecting a value.
   return Boolean(document.activeElement?.matches('.manager-order textarea, .manager-order input, .manager-order select'));
 }
-async function load(silent = false, include = '') { if (activeLoad) return activeLoad; const refreshLabel = refreshButton?.textContent; if (!silent) { statusEl.textContent = 'Обновляем заявки и статусы оплаты…'; if (refreshButton) { refreshButton.disabled = true; refreshButton.textContent = 'Обновляем…'; } } activeLoad = (async () => { try { const data = await api('GET', undefined, include); const incomingOrders = Array.isArray(data.orders) ? data.orders : null; if (!incomingOrders) throw new Error('Панель вернула неполные данные. Текущая очередь оставлена на экране.'); const keepVisibleQueue = orders.length > 0 && incomingOrders.length === 0; if (!keepVisibleQueue) orders = incomingOrders; rentableLaptops = Array.isArray(data.rentableLaptops) ? data.rentableLaptops : rentableLaptops; managerPromos = Array.isArray(data.promos) ? data.promos : managerPromos; b2bLeads = Array.isArray(data.b2bLeads) ? data.b2bLeads : b2bLeads; isChiefAdmin = Boolean(data.isChiefAdmin); if (catalogOpenButton) catalogOpenButton.hidden = !isChiefAdmin; if (sidebarCatalogButton) sidebarCatalogButton.hidden = !isChiefAdmin; if (manualRentalOpenButton) manualRentalOpenButton.hidden = !isChiefAdmin; if (testSmsButton) testSmsButton.hidden = !isChiefAdmin; gate.hidden = true; if (!catalogPanel.hidden || !promoPanel?.hidden) { renderPromoManager(); } else if (!b2bPanel?.hidden) { renderB2BManager(); } else if (!helpPanel?.hidden) { /* keep the manager guide visible */ } else if (!financePanel?.hidden) { renderFinanceReport(); } else if (!manualRentalPanel?.hidden) { /* keep the manual deal form visible */ } else dashboard.hidden = false; const stamp = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date()); statusEl.textContent = keepVisibleQueue ? `Связь с базой нестабильна: пустой ответ не применён. Показана последняя очередь · ${stamp}` : `${silent ? 'Синхронизировано' : 'Обновлено'}: ${stamp}`; render(); } catch (error) { if (error.status === 401) { dashboard.hidden = true; if (catalogOpenButton) catalogOpenButton.hidden = true; if (sidebarCatalogButton) sidebarCatalogButton.hidden = true; if (manualRentalOpenButton) manualRentalOpenButton.hidden = true; if (testSmsButton) testSmsButton.hidden = true; gate.hidden = false; statusEl.textContent = ''; return; } if (orders.length) { dashboard.hidden = false; gate.hidden = true; if (!silent) statusEl.textContent = `Не удалось обновить данные. Показана последняя очередь: ${error.message}`; return; } dashboard.hidden = true; gate.hidden = true; if (!silent) statusEl.textContent = error.message; } finally { if (!silent && refreshButton) { refreshButton.disabled = false; refreshButton.textContent = refreshLabel || 'Обновить'; } activeLoad = null; } })(); return activeLoad; }
+async function load(silent = false, include = '') { if (activeLoad) return activeLoad; const refreshLabel = refreshButton?.textContent; if (!silent) { statusEl.textContent = 'Обновляем заявки и статусы оплаты…'; if (refreshButton) { refreshButton.disabled = true; refreshButton.textContent = 'Обновляем…'; } } activeLoad = (async () => { try { const data = await api('GET', undefined, include); const incomingOrders = Array.isArray(data.orders) ? data.orders : null; if (!incomingOrders) throw new Error('Панель вернула неполные данные. Текущая очередь оставлена на экране.'); const keepVisibleQueue = orders.length > 0 && incomingOrders.length === 0; if (!keepVisibleQueue) orders = incomingOrders; rentableLaptops = Array.isArray(data.rentableLaptops) ? data.rentableLaptops : rentableLaptops; managerPromos = Array.isArray(data.promos) ? data.promos : managerPromos; b2bLeads = Array.isArray(data.b2bLeads) ? data.b2bLeads : b2bLeads; laptopSales = Array.isArray(data.sales) ? data.sales : laptopSales; isChiefAdmin = Boolean(data.isChiefAdmin); if (catalogOpenButton) catalogOpenButton.hidden = !isChiefAdmin; if (sidebarCatalogButton) sidebarCatalogButton.hidden = !isChiefAdmin; if (manualRentalOpenButton) manualRentalOpenButton.hidden = !isChiefAdmin; if (salesOpenButton) salesOpenButton.hidden = !isChiefAdmin; if (sidebarSalesButton) sidebarSalesButton.hidden = !isChiefAdmin; if (testSmsButton) testSmsButton.hidden = !isChiefAdmin; gate.hidden = true; if (!catalogPanel.hidden || !promoPanel?.hidden) { renderPromoManager(); } else if (!b2bPanel?.hidden) { renderB2BManager(); } else if (!helpPanel?.hidden) { /* keep the manager guide visible */ } else if (!financePanel?.hidden) { renderFinanceReport(); } else if (!manualRentalPanel?.hidden) { /* keep the manual deal form visible */ } else if (!salesPanel?.hidden) { renderSalesManager(); } else dashboard.hidden = false; const stamp = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date()); statusEl.textContent = keepVisibleQueue ? `Связь с базой нестабильна: пустой ответ не применён. Показана последняя очередь · ${stamp}` : `${silent ? 'Синхронизировано' : 'Обновлено'}: ${stamp}`; render(); } catch (error) { if (error.status === 401) { dashboard.hidden = true; if (catalogOpenButton) catalogOpenButton.hidden = true; if (sidebarCatalogButton) sidebarCatalogButton.hidden = true; if (manualRentalOpenButton) manualRentalOpenButton.hidden = true; if (salesOpenButton) salesOpenButton.hidden = true; if (sidebarSalesButton) sidebarSalesButton.hidden = true; if (testSmsButton) testSmsButton.hidden = true; gate.hidden = false; statusEl.textContent = ''; return; } if (orders.length) { dashboard.hidden = false; gate.hidden = true; if (!silent) statusEl.textContent = `Не удалось обновить данные. Показана последняя очередь: ${error.message}`; return; } dashboard.hidden = true; gate.hidden = true; if (!silent) statusEl.textContent = error.message; } finally { if (!silent && refreshButton) { refreshButton.disabled = false; refreshButton.textContent = refreshLabel || 'Обновить'; } activeLoad = null; } })(); return activeLoad; }
 function setMobileNav(open) {
   const wasOpen = document.body.classList.contains('manager-mobile-nav-open');
   if (open && !wasOpen) {
@@ -829,7 +843,7 @@ function setMobileNav(open) {
     window.scrollTo({ top:mobileNavScrollY, behavior:'auto' });
   }
 }
-function setFilter(nextFilter) { if (!catalogPanel.hidden) catalogPanel.hidden = true; if (promoPanel && !promoPanel.hidden) promoPanel.hidden = true; if (b2bPanel && !b2bPanel.hidden) b2bPanel.hidden = true; if (helpPanel && !helpPanel.hidden) helpPanel.hidden = true; if (financePanel && !financePanel.hidden) financePanel.hidden = true; if (manualRentalPanel && !manualRentalPanel.hidden) manualRentalPanel.hidden = true; dashboard.hidden = false; filter = nextFilter; setMobileNav(false); document.querySelectorAll('[data-filter]').forEach(item => item.classList.toggle('is-active', item.dataset.filter === filter)); render(); }
+function setFilter(nextFilter) { if (!catalogPanel.hidden) catalogPanel.hidden = true; if (promoPanel && !promoPanel.hidden) promoPanel.hidden = true; if (b2bPanel && !b2bPanel.hidden) b2bPanel.hidden = true; if (helpPanel && !helpPanel.hidden) helpPanel.hidden = true; if (financePanel && !financePanel.hidden) financePanel.hidden = true; if (manualRentalPanel && !manualRentalPanel.hidden) manualRentalPanel.hidden = true; if (salesPanel && !salesPanel.hidden) salesPanel.hidden = true; dashboard.hidden = false; filter = nextFilter; setMobileNav(false); document.querySelectorAll('[data-filter]').forEach(item => item.classList.toggle('is-active', item.dataset.filter === filter)); render(); }
 
 refreshButton?.addEventListener('click', async () => {
   // If automatic synchronization has started milliseconds earlier, wait for it
@@ -934,8 +948,31 @@ function closeManualRentalPanel() {
   dashboard.hidden = false;
   render();
 }
+function showSalesPanel() {
+  if (!salesPanel) return;
+  setMobileNav(false);
+  dashboard.hidden = true;
+  if (catalogPanel) catalogPanel.hidden = true;
+  if (promoPanel) promoPanel.hidden = true;
+  if (b2bPanel) b2bPanel.hidden = true;
+  if (helpPanel) helpPanel.hidden = true;
+  if (financePanel) financePanel.hidden = true;
+  if (manualRentalPanel) manualRentalPanel.hidden = true;
+  salesPanel.hidden = false;
+  renderSalesManager();
+  statusEl.textContent = 'Открыт отдельный журнал продаж. Выкупленные ноутбуки не попадают в историю аренд.';
+}
+function closeSalesPanel() {
+  if (!salesPanel) return;
+  salesPanel.hidden = true;
+  dashboard.hidden = false;
+  render();
+}
 manualRentalOpenButton?.addEventListener('click', showManualRentalPanel);
 manualRentalCloseButton?.addEventListener('click', closeManualRentalPanel);
+salesOpenButton?.addEventListener('click', showSalesPanel);
+sidebarSalesButton?.addEventListener('click', showSalesPanel);
+salesCloseButton?.addEventListener('click', closeSalesPanel);
 manualRentalForm?.addEventListener('submit', async event => {
   event.preventDefault();
   const submit = manualRentalForm.querySelector('[type="submit"]');
@@ -1462,7 +1499,7 @@ ordersEl.addEventListener('click', async event => {
     if (payload.action === 'confirm_bakai_payment_manually') { const order = orders.find(item => item.id === payload.orderId); if (order) { order.payment = result.payment; if (result.order) Object.assign(order, result.order); } }
     if (['create_extension_bakai_payment','approve_free_extension'].includes(payload.action)) await load();
     if (payload.action === 'reject_extension_request') { const order = orders.find(item => item.id === payload.orderId); if (order && result.request) order.requests = (order.requests || []).map(item => item.id === payload.requestId ? { ...item, ...result.request } : item); }
-    if (['admin_close_rental_early','admin_open_incident','record_laptop_buyout'].includes(payload.action)) { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
+    if (['admin_close_rental_early','admin_open_incident','record_laptop_buyout'].includes(payload.action)) { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); if (payload.action === 'record_laptop_buyout' && result.sale) laptopSales = [result.sale, ...laptopSales.filter(item => String(item.id) !== String(result.sale.id))]; }
     if (payload.action === 'admin_resolve_incident') { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
     if (payload.action === 'mark_test_order') { const order = orders.find(item => item.id === payload.orderId); if (order) order.is_test = true; }
     if (payload.action === 'delete_test_order') { orders = orders.filter(order => order.id !== payload.orderId); if (String(selectedOrderId) === String(payload.orderId)) selectedOrderId = ''; }
