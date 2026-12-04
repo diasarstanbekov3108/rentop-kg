@@ -466,7 +466,9 @@ export default async function handler(request, response) {
       if (conflict) return reply(response, 409, { error:`Ноутбук уже занят в этот период: заявка ${String(conflict.id).slice(0, 8).toUpperCase()}.` });
       const rentalDays = Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000);
       const startedAt = new Date().toISOString();
-      const endsAt = new Date(Date.parse(`${endDate}T00:00:00+06:00`)).toISOString();
+      // The calendar dates govern availability, while the deadline shown to
+      // the client must preserve the real handover time (not midnight).
+      const endsAt = new Date(Date.parse(startedAt) + rentalDays * 86_400_000).toISOString();
       const note = [
         'Ручная сделка из WhatsApp.',
         'Бумажный договор подписан, личность проверена менеджером.',
