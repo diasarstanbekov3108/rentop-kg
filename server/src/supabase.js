@@ -386,7 +386,7 @@ export function createSupabaseApi(config) {
       return values ? request(`rental_order_events?order_id=in.(${values})&event_type=eq.${encodeURIComponent(eventType)}&select=order_id&limit=500`) : Promise.resolve([]);
     },
     getRecentCabinetChallenge: (phone) => getOne(
-      `customer_auth_challenges?phone=eq.${encodeURIComponent(phone)}&select=*&order=created_at.desc&limit=1`
+      `customer_auth_challenges?phone=eq.${encodeURIComponent(phone)}&consumed_at=is.null&select=*&order=created_at.desc&limit=1`
     ),
     createCabinetChallenge: (challenge) => request('customer_auth_challenges', {
       method: 'POST', body: JSON.stringify(challenge)
