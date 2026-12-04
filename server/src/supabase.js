@@ -98,6 +98,7 @@ export function createSupabaseApi(config) {
     createLaptopSale: (sale) => request('laptop_sales', { method:'POST', body:JSON.stringify(sale) }).then((rows) => rows?.[0] || null),
     getLaptopSaleByOrderId: (orderId) => getOne(`laptop_sales?order_id=eq.${encodeURIComponent(orderId)}&select=*`),
     listLaptopSales: (limit = 120) => request(`laptop_sales?select=*&order=sold_at.desc&limit=${Math.min(Math.max(Number(limit) || 120, 1), 500)}`),
+    listLaptopSaleEvents: (limit = 500) => request(`rental_order_events?event_type=eq.manager_recorded_laptop_buyout_from_web&select=*&order=created_at.desc&limit=${Math.min(Math.max(Number(limit) || 500, 1), 1000)}`),
     listOrdersByIds: (ids) => {
       const values = inList(ids);
       return values ? request(`rental_orders?id=in.(${values})&select=id,laptop_id,customer_name,customer_phone,rental_start_date,rental_end_date,status,total_amount,deposit_amount,delivery_type,created_at,updated_at&limit=5000`) : Promise.resolve([]);
