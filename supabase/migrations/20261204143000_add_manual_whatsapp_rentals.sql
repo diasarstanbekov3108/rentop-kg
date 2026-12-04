@@ -50,7 +50,8 @@ BEGIN
   NEW.customer_name := nullif(btrim(NEW.customer_name), '');
   NEW.customer_phone := nullif(btrim(NEW.customer_phone), '');
   expected_days := NEW.rental_end_date - NEW.rental_start_date;
-  IF expected_days < CASE WHEN is_manager_manual THEN 1 ELSE 2 END THEN
+  IF (is_manager_manual AND expected_days < 1)
+     OR (NOT is_manager_manual AND expected_days < 2) THEN
     RAISE EXCEPTION 'INVALID_RENTAL_TERMS: срок аренды меньше допустимого' USING ERRCODE = 'P0001';
   END IF;
   IF jwt_role IN ('anon', 'authenticated') AND NEW.rental_start_date < today_bishkek THEN
