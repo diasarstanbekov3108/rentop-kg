@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { loadConfig } from '../server/src/config.js';
 import { createSupabaseApi } from '../server/src/supabase.js';
 import { verifyBakaiToken, generateBakaiQr, makePaymentOperationId } from '../server/src/bakai.js';
-import { createNikitaSmsClient } from '../server/src/sms.js';
+import { createNikitaSmsClient, normalizeKyrgyzPhone } from '../server/src/sms.js';
 import { createTelegramApi } from '../server/src/telegram.js';
 import { sendCustomerSmsOnce } from '../server/src/customer-sms.js';
 
@@ -51,6 +51,10 @@ function financeDate(value) {
   return raw;
 }
 function nextDate(value) { return addCalendarDays(value, 1); }
+function isoCalendarDate(value) {
+  const raw = String(value || '');
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) && !Number.isNaN(Date.parse(`${raw}T00:00:00Z`)) ? raw : '';
+}
 function exactDeadline(paidAt, days) { return new Date(Date.parse(paidAt) + Math.max(1, Number(days) || 1) * 86_400_000).toISOString(); }
 function extendExactDeadline(currentEnd, oldDate, newDate) {
   if (!currentEnd) return null;
@@ -385,6 +389,20 @@ export default async function handler(request, response) {
         return reply(response, 502, { error:'Telegram не принял тест. Проверьте токен бота, ID чата и что вы начали диалог с ботом.' });
       }
     }
+    if (payload.action === 'test_nikita_sms') {
+      if (!isChiefAdmin) return reply(response, 403, { error:'Проверка SMS доступна только главному администратору.' });
+      if (!config.nikitaSms.enabled) return reply(response, 503, { error:'Nikita SMS не настроен. Добавьте NIKITA_SMS_LOGIN, NIKITA_SMS_API_PASSWORD и NIKITA_SMS_SENDER в Production Vercel.' });
+      try {
+        await createNikitaSmsClient(config.nikitaSms).send({
+          phone:session.phone,
+          text:'RENTOP.KG: проверка SMS API прошла успешно. Это тестовое сообщение из панели менеджера.'
+        });
+        return reply(response, 200, { ok:true, message:'SMS отправлено на рабочий номер. API Nikita отвечает корректно.' });
+      } catch (error) {
+        console.error('Manager Nikita SMS test failed:', error.message);
+        return reply(response, 502, { error:`Проверка SMS не прошла: ${error.message}` });
+      }
+    }
     if (payload.action === 'update_b2b_lead') {
       const id = String(payload.leadId || '');
       const status = String(payload.status || '');
@@ -422,6 +440,99 @@ export default async function handler(request, response) {
       const uploadUrl = signedPath.startsWith('http') ? signedPath : `${config.supabaseUrl}/storage/v1${signedPath}`;
       const publicUrl = `${config.supabaseUrl}/storage/v1/object/public/catalog-images/${path}`;
       return reply(response, 200, { ok:true, uploadUrl, token:signed.token, publicUrl });
+    }
+    if (payload.action === 'create_manual_rental') {
+      if (!isChiefAdmin) return reply(response, 403, { error:'Ручную сделку может вносить только главный администратор.' });
+      const laptopId = Number(payload.laptopId);
+      const name = catalogText(payload.customerName, 120);
+      const reference = catalogText(payload.paymentReference, 160);
+      const deliveryAddress = catalogText(payload.deliveryAddress, 500);
+      const managerNote = catalogText(payload.managerNote, 1800);
+      const startDate = isoCalendarDate(payload.startDate);
+      const endDate = isoCalendarDate(payload.endDate);
+      const rentalAmount = Number(payload.rentalAmount);
+      const depositAmount = Number(payload.depositAmount || 0);
+      if (!payload.contractSigned) return reply(response, 400, { error:'Подтвердите, что бумажный договор подписан и данные клиента сверены.' });
+      if (!Number.isInteger(laptopId) || !name || !startDate || !endDate || !Number.isFinite(rentalAmount) || rentalAmount <= 0 || !Number.isFinite(depositAmount) || depositAmount < 0) return reply(response, 400, { error:'Заполните клиента, модель, даты, сумму аренды и залог.' });
+      if (endDate <= startDate) return reply(response, 400, { error:'Дата возврата должна быть позже даты выдачи.' });
+      if (reference.length < 3) return reply(response, 400, { error:'Укажите понятную отметку об оплате: наличные, перевод или номер операции.' });
+      if (deliveryAddress.length < 8) return reply(response, 400, { error:'Укажите адрес фактической передачи или доставки.' });
+      let phone;
+      try { phone = `+${normalizeKyrgyzPhone(payload.customerPhone)}`; }
+      catch { return reply(response, 400, { error:'Укажите номер клиента в формате +996XXXXXXXXX.' }); }
+      const laptop = await database.getLaptop(laptopId);
+      if (!laptop || laptop.category !== 'rent') return reply(response, 404, { error:'Выберите существующий ноутбук из арендного каталога.' });
+      const conflict = await database.findOverlappingBlockingOrder('', laptopId, startDate, endDate);
+      if (conflict) return reply(response, 409, { error:`Ноутбук уже занят в этот период: заявка ${String(conflict.id).slice(0, 8).toUpperCase()}.` });
+      const rentalDays = Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000);
+      const startedAt = new Date().toISOString();
+      const endsAt = new Date(Date.parse(`${endDate}T00:00:00+06:00`)).toISOString();
+      const note = [
+        'Ручная сделка из WhatsApp.',
+        'Бумажный договор подписан, личность проверена менеджером.',
+        `Оплата: ${reference}.`,
+        managerNote && `Заметка: ${managerNote}`
+      ].filter(Boolean).join(' ');
+      const order = await database.createOrder({
+        laptop_id:laptopId,
+        customer_name:name,
+        customer_phone:phone,
+        rental_start_date:startDate,
+        rental_end_date:endDate,
+        rental_days:rentalDays,
+        daily_rate:Number((rentalAmount / rentalDays).toFixed(2)),
+        discount_percent:0,
+        total_amount:rentalAmount,
+        deposit_amount:depositAmount,
+        status:'in_use',
+        delivery_type:'delivery',
+        locker_status:'client_picked_up',
+        delivery_address:deliveryAddress,
+        delivery_contact_name:name,
+        delivery_contact_phone:phone,
+        delivery_preferred_time:'Передано вручную',
+        delivery_dispatch_mode:'rentop_courier',
+        delivery_dispatched_at:startedAt,
+        rental_started_at:startedAt,
+        rental_ends_at:endsAt,
+        payment_channel:'manual_whatsapp',
+        payment_confirmed_at:startedAt,
+        entry_channel:'whatsapp',
+        admin_note:note
+      });
+      if (!order) return reply(response, 500, { error:'Не удалось создать ручную аренду.' });
+      const payment = await database.createOrderPayment({
+        order_id:order.id,
+        purpose:'rental',
+        provider:'manual',
+        operation_id:`MANUAL-${String(order.id).replace(/-/g, '').slice(0, 18).toUpperCase()}`,
+        amount:rentalAmount + depositAmount,
+        currency_id:417,
+        comment:`Ручная сделка WhatsApp · ${reference}`,
+        status:'paid',
+        expires_at:startedAt,
+        paid_at:startedAt,
+        bank_payload:{ source:'manager_manual_whatsapp', breakdown:{ rental_amount:rentalAmount, deposit_amount:depositAmount, delivery_fee:0 }, reference }
+      });
+      await database.createEvent({ order_id:order.id, event_type:'manager_created_manual_whatsapp_rental_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone, contract_signed:true, payment_reference:reference, rental_amount:rentalAmount, deposit_amount:depositAmount, delivery_address:deliveryAddress } });
+      return reply(response, 201, { ok:true, order:{ ...order, payment }, message:'Ручная аренда внесена как активная. Клиент увидит её в личном кабинете и сможет оформить возврат через ARCHA POINT.' });
+    }
+    if (payload.action === 'record_laptop_buyout') {
+      if (!isChiefAdmin) return reply(response, 403, { error:'Выкуп может фиксировать только главный администратор.' });
+      const order = await database.getOrder(String(payload.orderId || ''));
+      const saleReference = catalogText(payload.saleReference, 160);
+      const saleNote = catalogText(payload.saleNote, 1200);
+      const saleAmount = Number(payload.saleAmount);
+      if (!order || !['issued','in_use','return_requested','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned'].includes(String(order.status))) return reply(response, 409, { error:'Выкуп можно зафиксировать только для действующей аренды.' });
+      if (!Number.isFinite(saleAmount) || saleAmount <= 0 || saleReference.length < 3 || saleNote.length < 3) return reply(response, 400, { error:'Укажите сумму выкупа, способ/номер оплаты и краткую заметку о сделке.' });
+      const laptop = await database.getLaptop(order.laptop_id);
+      if (!laptop) return reply(response, 404, { error:'Ноутбук из этой аренды не найден.' });
+      const completedAt = new Date().toISOString();
+      const condition = `Ноутбук выкуплен клиентом. Сумма: ${saleAmount} сом. Оплата: ${saleReference}. ${saleNote}`;
+      const updated = await database.updateOrder(order.id, { status:'completed', returned_at:completedAt, return_condition_note:condition, admin_note:[String(order.admin_note || '').trim(), condition].filter(Boolean).join('\n') });
+      await database.updateLaptop(order.laptop_id, { is_visible:false });
+      await database.createEvent({ order_id:order.id, event_type:'manager_recorded_laptop_buyout_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone, sale_amount:saleAmount, sale_reference:saleReference, sale_note:saleNote, laptop_hidden_from_catalog:true, completed_at:completedAt } });
+      return reply(response, 200, { ok:true, order:updated, message:'Выкуп зафиксирован: аренда завершена, а ноутбук снят с витрины и больше не будет доступен для новой аренды.' });
     }
     if (payload.action === 'create_document_download') {
       const order = await database.getOrder(String(payload.orderId || ''));

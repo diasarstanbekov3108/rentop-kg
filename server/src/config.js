@@ -39,7 +39,10 @@ export function loadConfig(env = process.env) {
     return /^(["'])([\s\S]*)\1$/.test(normalized) ? normalized.slice(1, -1) : normalized;
   };
   const nikitaLogin = nikitaValue(env.NIKITA_LOGIN || env.NIKITA_SMS_LOGIN);
-  const nikitaPassword = nikitaValue(env.NIKITA_PASSWORD || env.NIKITA_SMS_PASSWORD);
+  // Nikita can use a dedicated API/SMPP password which is different from the
+  // password used to enter its web cabinet. Prefer the explicit name so a
+  // future cabinet-password change cannot silently break Rentop SMS.
+  const nikitaPassword = nikitaValue(env.NIKITA_SMS_API_PASSWORD || env.NIKITA_PASSWORD || env.NIKITA_SMS_PASSWORD);
   const nikitaSender = nikitaValue(env.NIKITA_SENDER_ID || env.NIKITA_SMS_SENDER);
   const nikitaOtpChannel = String(env.NIKITA_OTP_CHANNEL || 'sms').trim().toLowerCase();
   if (!['sms', 'whatsapp'].includes(nikitaOtpChannel)) {

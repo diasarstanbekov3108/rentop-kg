@@ -8,7 +8,7 @@ if (!phone) {
 
 const config = loadConfig();
 if (!config.nikitaSms.enabled) {
-  throw new Error('Set NIKITA_SMS_LOGIN, NIKITA_SMS_PASSWORD and NIKITA_SMS_SENDER first.');
+  throw new Error('Set NIKITA_SMS_LOGIN, NIKITA_SMS_API_PASSWORD and NIKITA_SMS_SENDER first.');
 }
 
 const result = await createNikitaSmsClient(config.nikitaSms).send({

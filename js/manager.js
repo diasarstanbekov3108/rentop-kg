@@ -14,6 +14,12 @@ const managerLoginStatus = document.getElementById('manager-login-status');
 const clearTestsButton = document.getElementById('manager-clear-tests');
 const testBakaiButton = document.getElementById('manager-test-bakai');
 const testTelegramButton = document.getElementById('manager-test-telegram');
+const testSmsButton = document.getElementById('manager-test-sms');
+const manualRentalOpenButton = document.getElementById('manager-manual-rental-open');
+const manualRentalPanel = document.getElementById('manager-manual-rental-panel');
+const manualRentalCloseButton = document.getElementById('manager-manual-rental-close');
+const manualRentalForm = document.getElementById('manager-manual-rental-form');
+const manualRentalLaptop = document.getElementById('manager-manual-rental-laptop');
 const clearTestOrdersButton = document.getElementById('manager-clear-test-orders');
 const bakaiCheck = document.getElementById('manager-bakai-check');
 const returnAlert = document.getElementById('manager-return-alert');
@@ -746,7 +752,8 @@ function render() {
     const selectedReplacement = rentableLaptops.find(laptop => String(laptop.id) === String(replacementSelections.get(String(order.id))));
     const replacementBeforePayment = mayReplaceBeforePayment ? `<div class="manager-prepayment-replacement"><input type="hidden" data-prepayment-replacement-laptop value="${escape(replacementSelections.get(String(order.id)) || '')}"><button class="manager-replacement-open" type="button" data-open-replacement-picker="${order.id}"><span>${selectedReplacement ? escape(selectedReplacement.title) : 'Выбрать новую модель для замены'}</span><small>${selectedReplacement ? `${Number(selectedReplacement.daily_rate || selectedReplacement.dailyRate || 0).toLocaleString('ru-RU')} сом/день · изменить` : 'Поиск по модели, назначению и ставке'}</small></button><label class="manager-replacement-reason"><span>Причина для клиента</span><textarea data-prepayment-replacement-reason maxlength="700" placeholder="Например: выбранная модель занята на ваши даты; предлагаем равноценную альтернативу."></textarea></label><div class="manager-actions"><button class="secondary" data-replace-prepayment-laptop="${order.id}" ${selectedReplacement && pricedReplacementLaptops.length ? '' : 'disabled'}>Заменить сразу и пересчитать</button><button class="secondary" data-offer-prepayment-replacement="${order.id}" ${selectedReplacement && pricedReplacementLaptops.length ? '' : 'disabled'}>Предложить клиенту</button></div><small>${pricedReplacementLaptops.length ? 'Каталог показывает модели по назначению и ставке. «Предложить клиенту» ничего не меняет до его согласия.' : 'Нет другой модели с заполненной ставкой аренды. Укажите ставку в каталоге — тогда она появится здесь.'}</small></div>` : '';
     const mayCancelUnissued = ['draft','pending_review','awaiting_payment','payment_review','reserved','confirmed','awaiting_archa_reservation','awaiting_locker_loading','awaiting_pickup'].includes(order.status);
-    const adminTools = isChiefAdmin ? `<details class="manager-section manager-chief-tools"><summary><span>Служебные действия</span><small>Открыть</small></summary>${replacementBeforePayment ? `<div class="manager-chief-replacement"><strong>Заменить ноутбук в этой заявке</strong><span>Доступно до создания QR-счёта</span>${replacementBeforePayment}</div>` : ''}<details class="manager-dossier-tools"><summary>Досье и экспорт</summary><div class="manager-admin-links"><a class="cabinet-action secondary" href="/api/manager/dossier?order=${encodeURIComponent(order.id)}" target="_blank" rel="noopener">Открыть досье</a><a class="cabinet-action ghost" href="/api/manager/dossier?order=${encodeURIComponent(order.id)}&format=json">Скачать JSON</a></div></details>${order.status === 'returned' ? `<div class="manager-chief-group"><button class="secondary" data-admin-close="${order.id}">Завершить после физического осмотра</button></div>` : ''}<details class="manager-chief-critical"><summary>Инцидент или отмена</summary><p>Используйте только для исключительных случаев. Все действия фиксируются в истории заявки.</p><div class="manager-actions">${incidentTools}${mayCancelUnissued ? `<button class="danger" data-cancel-unissued-order="${order.id}">Отменить до начала аренды</button>` : ''}${!['completed','cancelled','rejected','incident'].includes(order.status) ? `<button class="danger" data-admin-incident="${order.id}">Открыть инцидент</button>` : ''}${testTools}</div></details></details>` : '';
+    const buyoutTool = isChiefAdmin && ['issued','in_use','return_requested','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned'].includes(order.status) ? `<div class="manager-chief-group manager-buyout-tool"><strong>Выкуп ноутбука</strong><p>Завершает эту аренду и снимает устройство с витрины. Для обычного возврата не используйте.</p><button class="danger" data-record-buyout="${order.id}">Зафиксировать выкуп</button></div>` : '';
+    const adminTools = isChiefAdmin ? `<details class="manager-section manager-chief-tools"><summary><span>Служебные действия</span><small>Открыть</small></summary>${replacementBeforePayment ? `<div class="manager-chief-replacement"><strong>Заменить ноутбук в этой заявке</strong><span>Доступно до создания QR-счёта</span>${replacementBeforePayment}</div>` : ''}<details class="manager-dossier-tools"><summary>Досье и экспорт</summary><div class="manager-admin-links"><a class="cabinet-action secondary" href="/api/manager/dossier?order=${encodeURIComponent(order.id)}" target="_blank" rel="noopener">Открыть досье</a><a class="cabinet-action ghost" href="/api/manager/dossier?order=${encodeURIComponent(order.id)}&format=json">Скачать JSON</a></div></details>${order.status === 'returned' ? `<div class="manager-chief-group"><button class="secondary" data-admin-close="${order.id}">Завершить после физического осмотра</button></div>` : ''}${buyoutTool}<details class="manager-chief-critical"><summary>Инцидент или отмена</summary><p>Используйте только для исключительных случаев. Все действия фиксируются в истории заявки.</p><div class="manager-actions">${incidentTools}${mayCancelUnissued ? `<button class="danger" data-cancel-unissued-order="${order.id}">Отменить до начала аренды</button>` : ''}${!['completed','cancelled','rejected','incident'].includes(order.status) ? `<button class="danger" data-admin-incident="${order.id}">Открыть инцидент</button>` : ''}${testTools}</div></details></details>` : '';
     const handoffPanel = archaIssueHandoffPanel(order);
     const documentsPanel = `<section class="manager-section"><h3>Документы</h3><div class="manager-docs">${order.documents.length ? order.documents.map(document => documentCard(document, order.id)).join('') : '<span class="manager-empty">Документы ещё не загружены</span>'}</div></section>`;
     const requestsPanel = order.requests.length ? `<section class="manager-section"><h3>Запросы клиента</h3><div class="manager-requests">${order.requests.map(request => `<div class="manager-request">${escape(request.kind)} · ${escape(request.status)}${request.return_method ? ` · ${escape(request.return_method)}` : ''}${request.return_locker_address ? ` · ${escape(request.return_locker_address)}` : ''}${request.customer_message ? ` · ${escape(request.customer_message)}` : ''}</div>`).join('')}</div></section>` : '';
@@ -806,7 +813,7 @@ function hasManagerDraft() {
   // a manager is actively typing or selecting a value.
   return Boolean(document.activeElement?.matches('.manager-order textarea, .manager-order input, .manager-order select'));
 }
-async function load(silent = false, include = '') { if (activeLoad) return activeLoad; const refreshLabel = refreshButton?.textContent; if (!silent) { statusEl.textContent = 'Обновляем заявки и статусы оплаты…'; if (refreshButton) { refreshButton.disabled = true; refreshButton.textContent = 'Обновляем…'; } } activeLoad = (async () => { try { const data = await api('GET', undefined, include); const incomingOrders = Array.isArray(data.orders) ? data.orders : null; if (!incomingOrders) throw new Error('Панель вернула неполные данные. Текущая очередь оставлена на экране.'); const keepVisibleQueue = orders.length > 0 && incomingOrders.length === 0; if (!keepVisibleQueue) orders = incomingOrders; rentableLaptops = Array.isArray(data.rentableLaptops) ? data.rentableLaptops : rentableLaptops; managerPromos = Array.isArray(data.promos) ? data.promos : managerPromos; b2bLeads = Array.isArray(data.b2bLeads) ? data.b2bLeads : b2bLeads; isChiefAdmin = Boolean(data.isChiefAdmin); if (catalogOpenButton) catalogOpenButton.hidden = !isChiefAdmin; if (sidebarCatalogButton) sidebarCatalogButton.hidden = !isChiefAdmin; gate.hidden = true; if (!catalogPanel.hidden || !promoPanel?.hidden) { renderPromoManager(); } else if (!b2bPanel?.hidden) { renderB2BManager(); } else if (!helpPanel?.hidden) { /* keep the manager guide visible */ } else if (!financePanel?.hidden) { renderFinanceReport(); } else dashboard.hidden = false; const stamp = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date()); statusEl.textContent = keepVisibleQueue ? `Связь с базой нестабильна: пустой ответ не применён. Показана последняя очередь · ${stamp}` : `${silent ? 'Синхронизировано' : 'Обновлено'}: ${stamp}`; render(); } catch (error) { if (error.status === 401) { dashboard.hidden = true; if (catalogOpenButton) catalogOpenButton.hidden = true; if (sidebarCatalogButton) sidebarCatalogButton.hidden = true; gate.hidden = false; statusEl.textContent = ''; return; } if (orders.length) { dashboard.hidden = false; gate.hidden = true; if (!silent) statusEl.textContent = `Не удалось обновить данные. Показана последняя очередь: ${error.message}`; return; } dashboard.hidden = true; gate.hidden = true; if (!silent) statusEl.textContent = error.message; } finally { if (!silent && refreshButton) { refreshButton.disabled = false; refreshButton.textContent = refreshLabel || 'Обновить'; } activeLoad = null; } })(); return activeLoad; }
+async function load(silent = false, include = '') { if (activeLoad) return activeLoad; const refreshLabel = refreshButton?.textContent; if (!silent) { statusEl.textContent = 'Обновляем заявки и статусы оплаты…'; if (refreshButton) { refreshButton.disabled = true; refreshButton.textContent = 'Обновляем…'; } } activeLoad = (async () => { try { const data = await api('GET', undefined, include); const incomingOrders = Array.isArray(data.orders) ? data.orders : null; if (!incomingOrders) throw new Error('Панель вернула неполные данные. Текущая очередь оставлена на экране.'); const keepVisibleQueue = orders.length > 0 && incomingOrders.length === 0; if (!keepVisibleQueue) orders = incomingOrders; rentableLaptops = Array.isArray(data.rentableLaptops) ? data.rentableLaptops : rentableLaptops; managerPromos = Array.isArray(data.promos) ? data.promos : managerPromos; b2bLeads = Array.isArray(data.b2bLeads) ? data.b2bLeads : b2bLeads; isChiefAdmin = Boolean(data.isChiefAdmin); if (catalogOpenButton) catalogOpenButton.hidden = !isChiefAdmin; if (sidebarCatalogButton) sidebarCatalogButton.hidden = !isChiefAdmin; if (manualRentalOpenButton) manualRentalOpenButton.hidden = !isChiefAdmin; if (testSmsButton) testSmsButton.hidden = !isChiefAdmin; gate.hidden = true; if (!catalogPanel.hidden || !promoPanel?.hidden) { renderPromoManager(); } else if (!b2bPanel?.hidden) { renderB2BManager(); } else if (!helpPanel?.hidden) { /* keep the manager guide visible */ } else if (!financePanel?.hidden) { renderFinanceReport(); } else if (!manualRentalPanel?.hidden) { /* keep the manual deal form visible */ } else dashboard.hidden = false; const stamp = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date()); statusEl.textContent = keepVisibleQueue ? `Связь с базой нестабильна: пустой ответ не применён. Показана последняя очередь · ${stamp}` : `${silent ? 'Синхронизировано' : 'Обновлено'}: ${stamp}`; render(); } catch (error) { if (error.status === 401) { dashboard.hidden = true; if (catalogOpenButton) catalogOpenButton.hidden = true; if (sidebarCatalogButton) sidebarCatalogButton.hidden = true; if (manualRentalOpenButton) manualRentalOpenButton.hidden = true; if (testSmsButton) testSmsButton.hidden = true; gate.hidden = false; statusEl.textContent = ''; return; } if (orders.length) { dashboard.hidden = false; gate.hidden = true; if (!silent) statusEl.textContent = `Не удалось обновить данные. Показана последняя очередь: ${error.message}`; return; } dashboard.hidden = true; gate.hidden = true; if (!silent) statusEl.textContent = error.message; } finally { if (!silent && refreshButton) { refreshButton.disabled = false; refreshButton.textContent = refreshLabel || 'Обновить'; } activeLoad = null; } })(); return activeLoad; }
 function setMobileNav(open) {
   const wasOpen = document.body.classList.contains('manager-mobile-nav-open');
   if (open && !wasOpen) {
@@ -822,7 +829,7 @@ function setMobileNav(open) {
     window.scrollTo({ top:mobileNavScrollY, behavior:'auto' });
   }
 }
-function setFilter(nextFilter) { if (!catalogPanel.hidden) catalogPanel.hidden = true; if (promoPanel && !promoPanel.hidden) promoPanel.hidden = true; if (b2bPanel && !b2bPanel.hidden) b2bPanel.hidden = true; if (helpPanel && !helpPanel.hidden) helpPanel.hidden = true; if (financePanel && !financePanel.hidden) financePanel.hidden = true; dashboard.hidden = false; filter = nextFilter; setMobileNav(false); document.querySelectorAll('[data-filter]').forEach(item => item.classList.toggle('is-active', item.dataset.filter === filter)); render(); }
+function setFilter(nextFilter) { if (!catalogPanel.hidden) catalogPanel.hidden = true; if (promoPanel && !promoPanel.hidden) promoPanel.hidden = true; if (b2bPanel && !b2bPanel.hidden) b2bPanel.hidden = true; if (helpPanel && !helpPanel.hidden) helpPanel.hidden = true; if (financePanel && !financePanel.hidden) financePanel.hidden = true; if (manualRentalPanel && !manualRentalPanel.hidden) manualRentalPanel.hidden = true; dashboard.hidden = false; filter = nextFilter; setMobileNav(false); document.querySelectorAll('[data-filter]').forEach(item => item.classList.toggle('is-active', item.dataset.filter === filter)); render(); }
 
 refreshButton?.addEventListener('click', async () => {
   // If automatic synchronization has started milliseconds earlier, wait for it
@@ -884,6 +891,83 @@ testTelegramButton?.addEventListener('click', async () => {
   } finally {
     testTelegramButton.disabled = false;
     testTelegramButton.textContent = original;
+  }
+});
+testSmsButton?.addEventListener('click', async () => {
+  testSmsButton.disabled = true;
+  const original = testSmsButton.textContent;
+  testSmsButton.textContent = 'Отправляем…';
+  bakaiMessage('Отправляем тестовое SMS на рабочий номер…');
+  try {
+    const result = await api('POST', { action:'test_nikita_sms' });
+    bakaiMessage(result.message || 'Тестовое SMS отправлено.', 'success');
+  } catch (error) {
+    bakaiMessage(error.message, 'error');
+  } finally {
+    testSmsButton.disabled = false;
+    testSmsButton.textContent = original;
+  }
+});
+
+function showManualRentalPanel() {
+  if (!manualRentalPanel || !manualRentalForm) return;
+  setMobileNav(false);
+  dashboard.hidden = true;
+  if (catalogPanel) catalogPanel.hidden = true;
+  if (promoPanel) promoPanel.hidden = true;
+  if (b2bPanel) b2bPanel.hidden = true;
+  if (helpPanel) helpPanel.hidden = true;
+  if (financePanel) financePanel.hidden = true;
+  const available = rentableLaptops.filter(laptop => laptop.category === 'rent' && laptop.is_visible !== false);
+  manualRentalLaptop.innerHTML = `<option value="">Выберите фактически переданный ноутбук</option>${available.map(laptop => `<option value="${escape(laptop.id)}">${escape(laptop.title || laptop.name || `Ноутбук #${laptop.id}`)} · ${Number(laptop.daily_rate || laptop.dailyRate || 0).toLocaleString('ru-RU')} сом/день</option>`).join('')}`;
+  const startInput = manualRentalForm.elements.startDate;
+  const endInput = manualRentalForm.elements.endDate;
+  if (startInput && !startInput.value) startInput.value = bishkekIsoDate();
+  if (endInput && !endInput.value) endInput.value = moveIsoDate(startInput?.value || bishkekIsoDate(), { days:1 });
+  manualRentalPanel.hidden = false;
+  statusEl.textContent = 'Внесите только уже состоявшуюся сделку: эта форма не создаёт QR и не списывает деньги.';
+  manualRentalForm.elements.customerName?.focus();
+}
+function closeManualRentalPanel() {
+  if (!manualRentalPanel) return;
+  manualRentalPanel.hidden = true;
+  dashboard.hidden = false;
+  render();
+}
+manualRentalOpenButton?.addEventListener('click', showManualRentalPanel);
+manualRentalCloseButton?.addEventListener('click', closeManualRentalPanel);
+manualRentalForm?.addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = manualRentalForm.querySelector('[type="submit"]');
+  const fields = new FormData(manualRentalForm);
+  const payload = {
+    action:'create_manual_rental',
+    laptopId:fields.get('laptopId'), customerName:fields.get('customerName'), customerPhone:fields.get('customerPhone'),
+    startDate:fields.get('startDate'), endDate:fields.get('endDate'), rentalAmount:fields.get('rentalAmount'),
+    depositAmount:fields.get('depositAmount'), paymentReference:fields.get('paymentReference'),
+    deliveryAddress:fields.get('deliveryAddress'), managerNote:fields.get('managerNote'), contractSigned:fields.get('contractSigned') === 'on'
+  };
+  if (!payload.laptopId || !payload.customerName || !payload.customerPhone || !payload.startDate || !payload.endDate || !payload.rentalAmount || !payload.paymentReference || !payload.deliveryAddress || !payload.contractSigned) {
+    statusEl.textContent = 'Заполните обязательные поля и подтвердите бумажный договор.';
+    return;
+  }
+  if (!window.confirm('Создать активную аренду из уже состоявшейся сделки? QR не будет создан, деньги не будут списаны. Ноутбук сразу заблокируется в учёте.')) return;
+  const original = submit.textContent;
+  submit.disabled = true;
+  submit.textContent = 'Создаём…';
+  try {
+    const result = await api('POST', payload);
+    manualRentalForm.reset();
+    closeManualRentalPanel();
+    filter = 'active';
+    document.querySelectorAll('[data-filter]').forEach(item => item.classList.toggle('is-active', item.dataset.filter === filter));
+    await load(true);
+    statusEl.textContent = result.message || 'Ручная аренда внесена.';
+  } catch (error) {
+    statusEl.textContent = error.message;
+  } finally {
+    submit.disabled = false;
+    submit.textContent = original;
   }
 });
 if (clearTestsButton) clearTestsButton.hidden = true;
@@ -1028,6 +1112,7 @@ ordersEl.addEventListener('click', async event => {
   const prepareArchaReturn = event.target.closest('[data-prepare-archa-return]');
   const completeReturn = event.target.closest('[data-complete-return]');
   const adminClose = event.target.closest('[data-admin-close]');
+  const recordBuyout = event.target.closest('[data-record-buyout]');
   const cancelUnissuedOrder = event.target.closest('[data-cancel-unissued-order]');
   const replacePrepaymentLaptop = event.target.closest('[data-replace-prepayment-laptop]');
   const offerPrepaymentReplacement = event.target.closest('[data-offer-prepayment-replacement]');
@@ -1047,8 +1132,8 @@ ordersEl.addEventListener('click', async event => {
   const settleEarlyReturn = event.target.closest('[data-settle-early-return]');
   const archiveDraft = event.target.closest('[data-archive-draft]');
   const button = event.target.closest('[data-document], [data-order-action]');
-  if (!rejectAll && !createPayment && !createReservationPayment && !createBalancePayment && !createExtensionPayment && !approveFreeExtension && !confirmReturnCollected && !completeArchaLockerReturn && !completeReturnWithoutVideo && !saveReturnHandoff && !confirmReplacementExchange && !rejectExtension && !revokePayment && !manualPayment && !prepareArcha && !recordArchaReservation && !markLockerLoaded && !markDeliveryDispatched && !managerStartRental && !sendDeliveryMessage && !archaSmsSent && !manualPickupCode && !manualReturnCode && !confirmCourierReturnDropoff && !prepareArchaReturn && !completeReturn && !adminClose && !cancelUnissuedOrder && !replacePrepaymentLaptop && !offerPrepaymentReplacement && !adminIncident && !adminResolveIncident && !adminOfferIncidentReplacement && !markTestOrder && !deleteTestOrder && !saveAsset && !saveRegistry && !saveAgreedRentalPrice && !issuePromo && !resolveSupport && !replySupport && !offerAlternativeSecurity && !decideAlternativeSecurity && !settleEarlyReturn && !archiveDraft && !button) return;
-  const target = rejectAll || createPayment || createReservationPayment || createBalancePayment || createExtensionPayment || approveFreeExtension || confirmReturnCollected || completeArchaLockerReturn || completeReturnWithoutVideo || saveReturnHandoff || confirmReplacementExchange || rejectExtension || revokePayment || manualPayment || prepareArcha || recordArchaReservation || markLockerLoaded || markDeliveryDispatched || managerStartRental || sendDeliveryMessage || archaSmsSent || manualPickupCode || manualReturnCode || confirmCourierReturnDropoff || prepareArchaReturn || completeReturn || adminClose || cancelUnissuedOrder || replacePrepaymentLaptop || offerPrepaymentReplacement || adminIncident || adminResolveIncident || adminOfferIncidentReplacement || markTestOrder || deleteTestOrder || saveAsset || saveRegistry || saveAgreedRentalPrice || issuePromo || resolveSupport || replySupport || offerAlternativeSecurity || decideAlternativeSecurity || settleEarlyReturn || archiveDraft || button;
+  if (!rejectAll && !createPayment && !createReservationPayment && !createBalancePayment && !createExtensionPayment && !approveFreeExtension && !confirmReturnCollected && !completeArchaLockerReturn && !completeReturnWithoutVideo && !saveReturnHandoff && !confirmReplacementExchange && !rejectExtension && !revokePayment && !manualPayment && !prepareArcha && !recordArchaReservation && !markLockerLoaded && !markDeliveryDispatched && !managerStartRental && !sendDeliveryMessage && !archaSmsSent && !manualPickupCode && !manualReturnCode && !confirmCourierReturnDropoff && !prepareArchaReturn && !completeReturn && !adminClose && !recordBuyout && !cancelUnissuedOrder && !replacePrepaymentLaptop && !offerPrepaymentReplacement && !adminIncident && !adminResolveIncident && !adminOfferIncidentReplacement && !markTestOrder && !deleteTestOrder && !saveAsset && !saveRegistry && !saveAgreedRentalPrice && !issuePromo && !resolveSupport && !replySupport && !offerAlternativeSecurity && !decideAlternativeSecurity && !settleEarlyReturn && !archiveDraft && !button) return;
+  const target = rejectAll || createPayment || createReservationPayment || createBalancePayment || createExtensionPayment || approveFreeExtension || confirmReturnCollected || completeArchaLockerReturn || completeReturnWithoutVideo || saveReturnHandoff || confirmReplacementExchange || rejectExtension || revokePayment || manualPayment || prepareArcha || recordArchaReservation || markLockerLoaded || markDeliveryDispatched || managerStartRental || sendDeliveryMessage || archaSmsSent || manualPickupCode || manualReturnCode || confirmCourierReturnDropoff || prepareArchaReturn || completeReturn || adminClose || recordBuyout || cancelUnissuedOrder || replacePrepaymentLaptop || offerPrepaymentReplacement || adminIncident || adminResolveIncident || adminOfferIncidentReplacement || markTestOrder || deleteTestOrder || saveAsset || saveRegistry || saveAgreedRentalPrice || issuePromo || resolveSupport || replySupport || offerAlternativeSecurity || decideAlternativeSecurity || settleEarlyReturn || archiveDraft || button;
   if (target.disabled) return;
   const feedback = target.closest('.manager-order')?.querySelector('[data-order-feedback]');
   const showFeedback = (text, type = '') => { if (!feedback) return; feedback.textContent = text; feedback.className = `manager-order-feedback${type ? ` is-${type}` : ''}`; feedback.hidden = !text; };
@@ -1255,6 +1340,16 @@ ordersEl.addEventListener('click', async event => {
     if (!window.confirm('Завершить аренду досрочно? Действие будет записано в журнале главного администратора.')) return;
     payload = { action:'admin_close_rental_early', orderId:adminClose.dataset.adminClose, reason:reason.trim() };
     successMessage = 'Аренда досрочно завершена и зафиксирована в журнале.';
+  } else if (recordBuyout) {
+    const saleAmount = Number(window.prompt('Сумма выкупа, сом:', ''));
+    if (!Number.isFinite(saleAmount) || saleAmount <= 0) { showFeedback('Введите сумму выкупа больше нуля.', 'error'); return; }
+    const saleReference = window.prompt('Как получена оплата: наличные, перевод или номер операции:', '');
+    if (!saleReference?.trim()) return;
+    const saleNote = window.prompt('Краткая заметка для истории: дата, комплектация или договорённость:', 'Ноутбук выкуплен клиентом через WhatsApp.');
+    if (!saleNote?.trim()) return;
+    if (!window.confirm('Подтвердить выкуп? Аренда будет завершена, а этот ноутбук скроется из каталога и больше не сможет быть арендован.')) return;
+    payload = { action:'record_laptop_buyout', orderId:recordBuyout.dataset.recordBuyout, saleAmount, saleReference:saleReference.trim(), saleNote:saleNote.trim() };
+    successMessage = 'Выкуп зафиксирован. Аренда завершена, ноутбук снят с витрины.';
   } else if (cancelUnissuedOrder) {
     const reason = window.prompt('Почему заявка отменяется? Эта причина сохранится в истории и будет видна клиенту в кабинете:');
     if (!reason?.trim()) return;
@@ -1367,7 +1462,7 @@ ordersEl.addEventListener('click', async event => {
     if (payload.action === 'confirm_bakai_payment_manually') { const order = orders.find(item => item.id === payload.orderId); if (order) { order.payment = result.payment; if (result.order) Object.assign(order, result.order); } }
     if (['create_extension_bakai_payment','approve_free_extension'].includes(payload.action)) await load();
     if (payload.action === 'reject_extension_request') { const order = orders.find(item => item.id === payload.orderId); if (order && result.request) order.requests = (order.requests || []).map(item => item.id === payload.requestId ? { ...item, ...result.request } : item); }
-    if (['admin_close_rental_early','admin_open_incident'].includes(payload.action)) { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
+    if (['admin_close_rental_early','admin_open_incident','record_laptop_buyout'].includes(payload.action)) { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
     if (payload.action === 'admin_resolve_incident') { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
     if (payload.action === 'mark_test_order') { const order = orders.find(item => item.id === payload.orderId); if (order) order.is_test = true; }
     if (payload.action === 'delete_test_order') { orders = orders.filter(order => order.id !== payload.orderId); if (String(selectedOrderId) === String(payload.orderId)) selectedOrderId = ''; }
