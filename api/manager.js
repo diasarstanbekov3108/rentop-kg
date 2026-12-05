@@ -1283,6 +1283,8 @@ export default async function handler(request, response) {
       const code = String(payload.code || '').trim().slice(0, 120);
       const courierPhone = String(payload.courierPhone || '').trim().slice(0, 40);
       if (!order || order.status !== 'awaiting_return_reservation' || !['arca_locker','arca_courier'].includes(order.return_method)) return reply(response, 409, { error:'Резервный код доступен только для возврата через ARCHA POINT, ожидающего ячейку.' });
+      const returnVideo = (await database.listOrderDocuments(order.id)).find(document => document.kind === 'return_video');
+      if (!returnVideo || returnVideo.status === 'rejected') return reply(response, 409, { error:'Сначала дождитесь обязательного видео возврата от клиента. Код постамата отправляется только после его загрузки.' });
       if (code.length < 3) return reply(response, 400, { error:'Введите код возврата, подтверждённый у ARCHA POINT.' });
       if (order.return_method === 'arca_courier' && courierPhone.replace(/\D/g, '').length < 10) return reply(response, 400, { error:'Укажите полный номер фактически назначенного курьера.' });
       if (!config.nikitaSms.enabled) return reply(response, 503, { error:'Nikita SMS не настроен: нельзя безопасно отправить резервный код клиенту.' });
