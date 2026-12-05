@@ -973,19 +973,43 @@ manualRentalCloseButton?.addEventListener('click', closeManualRentalPanel);
 salesOpenButton?.addEventListener('click', showSalesPanel);
 sidebarSalesButton?.addEventListener('click', showSalesPanel);
 salesCloseButton?.addEventListener('click', closeSalesPanel);
+
+// A manager often types the local nine digits copied from WhatsApp.  The
+// server correctly stores every customer under the canonical +996 number, so
+// make that conversion here instead of rejecting an otherwise valid rental.
+function normalizeManualRentalPhoneInput() {
+  const input = manualRentalForm?.elements.customerPhone;
+  if (!input) return '';
+  const normalized = normalizePhone(input.value);
+  if (normalized) {
+    input.value = normalized;
+    input.setCustomValidity('');
+  }
+  return normalized;
+}
+
+manualRentalForm?.elements.customerPhone?.addEventListener('blur', normalizeManualRentalPhoneInput);
 manualRentalForm?.addEventListener('submit', async event => {
   event.preventDefault();
   const submit = manualRentalForm.querySelector('[type="submit"]');
   const fields = new FormData(manualRentalForm);
+  const customerPhone = normalizeManualRentalPhoneInput();
   const payload = {
     action:'create_manual_rental',
-    laptopId:fields.get('laptopId'), customerName:fields.get('customerName'), customerPhone:fields.get('customerPhone'),
+    laptopId:fields.get('laptopId'), customerName:fields.get('customerName'), customerPhone,
     startDate:fields.get('startDate'), endDate:fields.get('endDate'), rentalAmount:fields.get('rentalAmount'),
     depositAmount:fields.get('depositAmount'), paymentReference:fields.get('paymentReference'),
     deliveryAddress:fields.get('deliveryAddress'), managerNote:fields.get('managerNote'), contractSigned:fields.get('contractSigned') === 'on'
   };
   if (!payload.laptopId || !payload.customerName || !payload.customerPhone || !payload.startDate || !payload.endDate || !payload.rentalAmount || !payload.paymentReference || !payload.deliveryAddress || !payload.contractSigned) {
     statusEl.textContent = 'Заполните обязательные поля и подтвердите бумажный договор.';
+    return;
+  }
+  if (!/^\+996\d{9}$/.test(payload.customerPhone)) {
+    const input = manualRentalForm.elements.customerPhone;
+    input?.setCustomValidity('Введите номер в формате +996XXXXXXXXX.');
+    input?.reportValidity();
+    statusEl.textContent = 'Введите номер клиента полностью: +996XXXXXXXXX.';
     return;
   }
   if (!window.confirm('Создать активную аренду из уже состоявшейся сделки? QR не будет создан, деньги не будут списаны. Ноутбук сразу заблокируется в учёте.')) return;
@@ -1001,7 +1025,9 @@ manualRentalForm?.addEventListener('submit', async event => {
     await load(true);
     statusEl.textContent = result.message || 'Ручная аренда внесена.';
   } catch (error) {
-    statusEl.textContent = error.message;
+    statusEl.textContent = /failed to fetch|networkerror|network request failed/i.test(String(error?.message || error))
+      ? 'Связь с сервером прервалась, и создание не подтверждено. Обновите «Аренды» и найдите клиента по номеру; если записи нет, отправьте форму ещё раз.'
+      : error.message;
   } finally {
     submit.disabled = false;
     submit.textContent = original;
