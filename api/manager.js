@@ -704,15 +704,22 @@ export default async function handler(request, response) {
       const supportingDocumentType = String(payload.supportingDocumentType || '').trim().replace(/\s+/g, ' ').slice(0, 120);
       const identityDocumentNumber = String(payload.identityDocumentNumber || '').trim().replace(/\s+/g, ' ').slice(0, 80);
       const identityDocumentIssuer = String(payload.identityDocumentIssuer || '').trim().replace(/\s+/g, ' ').slice(0, 240);
+      const returnMethod = String(payload.returnMethod || '').trim();
+      const returnLockerAddress = String(payload.returnLockerAddress || '').trim().replace(/\s+/g, ' ').slice(0, 300);
       const hasIdentityPair = Boolean(identityDocumentNumber) || Boolean(identityDocumentIssuer);
       if (hasIdentityPair && (identityDocumentNumber.length < 3 || identityDocumentIssuer.length < 3)) return reply(response, 400, { error:'Для проверки личности укажите и номер документа, и кем он выдан — строго по загруженному документу.' });
       const hasResidencePair = Boolean(residenceAddress) || Boolean(supportingDocumentType);
       if (hasResidencePair && (residenceAddress.length < 15 || !/\d/.test(residenceAddress) || supportingDocumentType.length < 3)) return reply(response, 400, { error:'Для адреса укажите полный адрес проживания (город, улица, номер дома) и выберите тип подтверждающего документа.' });
+      const isManualContract = String(order.entry_channel || '') === 'whatsapp';
+      if ((returnMethod || returnLockerAddress) && !isManualContract) return reply(response, 409, { error:'Плановый возврат через постамат можно сохранить только для ручной сделки.' });
+      if (returnMethod && returnMethod !== 'arca_locker') return reply(response, 400, { error:'Выберите корректный способ планового возврата.' });
+      if (returnMethod === 'arca_locker' && returnLockerAddress.length < 8) return reply(response, 400, { error:'Выберите точку ARCHA POINT для планового возврата.' });
       const patch = { rental_purpose:rentalPurpose || null, manager_note:managerNote || null, return_condition_note:returnConditionNote || null, ...(hasResidencePair ? { residence_address:residenceAddress, supporting_document_type:supportingDocumentType } : {}) };
       if (hasIdentityPair) Object.assign(patch, { identity_document_number:identityDocumentNumber, identity_document_issuer:identityDocumentIssuer, identity_verified_at:new Date().toISOString(), identity_verified_by:session.phone });
+      if (returnMethod === 'arca_locker') Object.assign(patch, { return_method:'arca_locker', return_locker_address:returnLockerAddress });
       const updated = await database.updateOrder(order.id, patch);
-      await database.createEvent({ order_id:order.id, event_type:'manager_updated_rental_registry_from_web', actor_type:'manager', metadata:{ has_residence_address:hasResidencePair, has_rental_purpose:Boolean(rentalPurpose), has_manager_note:Boolean(managerNote), has_return_condition_note:Boolean(returnConditionNote), identity_verified:hasIdentityPair } }).catch(error => console.error('Manager registry audit event failed:', error.message));
-      return reply(response, 200, { ok:true, order:updated, message:'Сверка документов и внутренний реестр сохранены. После приёма обязательных файлов можно перейти к выставлению оплаты.' });
+      await database.createEvent({ order_id:order.id, event_type:'manager_updated_rental_registry_from_web', actor_type:'manager', metadata:{ has_residence_address:hasResidencePair, has_rental_purpose:Boolean(rentalPurpose), has_manager_note:Boolean(managerNote), has_return_condition_note:Boolean(returnConditionNote), identity_verified:hasIdentityPair, planned_return_method:returnMethod || null, planned_return_locker:returnLockerAddress || null } }).catch(error => console.error('Manager registry audit event failed:', error.message));
+      return reply(response, 200, { ok:true, order:updated, message:isManualContract ? 'Данные бумажного договора сохранены. Клиенту не нужно загружать документы; выбранный постамат возврата появится в его кабинете.' : 'Сверка документов и внутренний реестр сохранены. После приёма обязательных файлов можно перейти к выставлению оплаты.' });
     }
     if (payload.action === 'issue_loyalty_promo') {
       const order = await database.getOrder(String(payload.orderId || ''));
