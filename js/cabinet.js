@@ -474,6 +474,9 @@ function documentSummary(order) {
   return `${summary ? `<div class="cabinet-doc-summary">${summary}</div>` : ''}${benefitNotice}${reasons ? `<div class="cabinet-document-reasons"><strong>Нужно исправить</strong><ul>${reasons}</ul>${replaceButton}</div>` : ''}`;
 }
 function documentMode(order) {
+  // Paper contracts are reviewed by Rentop before a manual rental is entered.
+  // The client must never be asked to upload the same personal documents again.
+  if (order.is_manual_contract) return { mode:'approved', kinds:[] };
   const latest = latestDocuments(order);
   const required = ['identity_front', 'identity_back', 'selfie', 'supporting'];
   const hasDocument = kind => kind === 'identity_front' ? latest.has('identity_front') || latest.has('identity') : latest.has(kind);

@@ -181,6 +181,12 @@ export default async function handler(request, response) {
       const laptop = laptopById.get(String(order.laptop_id));
       const offeredLaptop = laptopById.get(String(order.prepayment_replacement_offer_laptop_id || ''));
       const payments = paymentsByOrder.get(String(order.id)) || [];
+      // Manual WhatsApp deals are already verified on paper by the manager.
+      // Derive this from the immutable manual payment too, because older
+      // customer-order selects do not include entry_channel.
+      const isManualContract = String(order.entry_channel || '') === 'whatsapp'
+        || String(order.payment_channel || '') === 'manual_whatsapp'
+        || payments.some(payment => String(payment.provider || '') === 'manual' || String(payment.operation_id || '').startsWith('MANUAL-'));
       const sharedPayment = order.order_group_id ? groupPayment.get(String(order.order_group_id)) || null : null;
       const reservationPayment = payments.find(payment => payment.purpose === 'reservation') || (sharedPayment?.purpose === 'reservation' ? sharedPayment : null);
       const balancePayment = payments.find(payment => payment.purpose === 'balance') || (sharedPayment?.purpose === 'balance' ? sharedPayment : null);
@@ -198,6 +204,7 @@ export default async function handler(request, response) {
       delivery_label:label(order.delivery_type),
       requests:requestsByOrder.get(String(order.id)) || [],
       documents:documentsByOrder.get(String(order.id)) || [],
+      is_manual_contract:isManualContract,
       feedback:(feedbackByOrder.get(String(order.id)) || [])[0] || null,
       supportCases:supportCasesByOrder.get(String(order.id)) || [],
       group_items:groupedItems,
