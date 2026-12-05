@@ -473,66 +473,94 @@ export default async function handler(request, response) {
     }
     if (payload.action === 'create_manual_rental') {
       if (!isChiefAdmin) return reply(response, 403, { error:'Ручную сделку может вносить только главный администратор.' });
-      const laptopId = Number(payload.laptopId);
       const name = catalogText(payload.customerName, 120);
       const reference = catalogText(payload.paymentReference, 160);
       const deliveryAddress = catalogText(payload.deliveryAddress, 500);
       const managerNote = catalogText(payload.managerNote, 1800);
       const startDate = isoCalendarDate(payload.startDate);
       const endDate = isoCalendarDate(payload.endDate);
-      const rentalAmount = Number(payload.rentalAmount);
       const depositAmount = Number(payload.depositAmount || 0);
+      // New manual deals may contain several devices. Keep the legacy
+      // single-device fields accepted for a short period so an open old tab
+      // cannot lose a completed WhatsApp deal during deployment.
+      const rawItems = Array.isArray(payload.items) && payload.items.length
+        ? payload.items
+        : [{ laptopId:payload.laptopId, rentalAmount:payload.rentalAmount }];
+      const items = rawItems.map(item => ({
+        laptopId:Number(item?.laptopId),
+        rentalAmount:Number(item?.rentalAmount)
+      }));
       if (!payload.contractSigned) return reply(response, 400, { error:'Подтвердите, что бумажный договор подписан и данные клиента сверены.' });
-      if (!Number.isInteger(laptopId) || !name || !startDate || !endDate || !Number.isFinite(rentalAmount) || rentalAmount <= 0 || !Number.isFinite(depositAmount) || depositAmount < 0) return reply(response, 400, { error:'Заполните клиента, модель, даты, сумму аренды и залог.' });
-      if (endDate <= startDate) return reply(response, 400, { error:'Дата возврата должна быть позже даты выдачи.' });
+      if (!items.length || !name || !startDate || !endDate || !Number.isFinite(depositAmount) || depositAmount < 0 || items.some(item => !Number.isInteger(item.laptopId) || !Number.isFinite(item.rentalAmount) || item.rentalAmount <= 0)) return reply(response, 400, { error:'Заполните клиента, хотя бы один ноутбук, даты, сумму аренды и залог.' });
+      if (new Set(items.map(item => item.laptopId)).size !== items.length) return reply(response, 400, { error:'Один и тот же ноутбук нельзя добавить в сделку дважды.' });
+      if (endDate < startDate) return reply(response, 400, { error:'Дата возврата не может быть раньше даты выдачи.' });
       if (reference.length < 3) return reply(response, 400, { error:'Укажите понятную отметку об оплате: наличные, перевод или номер операции.' });
       if (deliveryAddress.length < 8) return reply(response, 400, { error:'Укажите адрес фактической передачи или доставки.' });
       let phone;
       try { phone = `+${normalizeKyrgyzPhone(payload.customerPhone)}`; }
       catch { return reply(response, 400, { error:'Укажите номер клиента в формате +996XXXXXXXXX.' }); }
-      const laptop = await database.getLaptop(laptopId);
-      if (!laptop || laptop.category !== 'rent') return reply(response, 404, { error:'Выберите существующий ноутбук из арендного каталога.' });
-      const conflict = await database.findOverlappingBlockingOrder('', laptopId, startDate, endDate);
-      if (conflict) return reply(response, 409, { error:`Ноутбук уже занят в этот период: заявка ${String(conflict.id).slice(0, 8).toUpperCase()}.` });
-      const rentalDays = Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000);
+      const itemRecords = await Promise.all(items.map(async item => ({ ...item, laptop:await database.getLaptop(item.laptopId) })));
+      const missing = itemRecords.find(item => !item.laptop || item.laptop.category !== 'rent');
+      if (missing) return reply(response, 404, { error:'Один из выбранных ноутбуков не найден в арендном каталоге.' });
+      // A same-calendar-day deal remains one paid day and must block the
+      // device for that day when checking availability.
+      const availabilityEndDate = endDate === startDate ? addCalendarDays(endDate, 1) : endDate;
+      const conflicts = await Promise.all(itemRecords.map(item => database.findOverlappingBlockingOrder('', item.laptopId, startDate, availabilityEndDate)));
+      const conflict = conflicts.find(Boolean);
+      if (conflict) return reply(response, 409, { error:`Один из выбранных ноутбуков уже занят в этот период: заявка ${String(conflict.id).slice(0, 8).toUpperCase()}.` });
+      const calendarDays = Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000);
+      const rentalDays = Math.max(1, calendarDays);
       const startedAt = new Date().toISOString();
       // The calendar dates govern availability, while the deadline shown to
       // the client must preserve the real handover time (not midnight).
-      const endsAt = new Date(Date.parse(startedAt) + rentalDays * 86_400_000).toISOString();
+      const endsAt = endDate === startDate
+        ? new Date(`${endDate}T23:59:59+06:00`).toISOString()
+        : new Date(Date.parse(startedAt) + rentalDays * 86_400_000).toISOString();
+      const rentalAmount = itemRecords.reduce((sum, item) => sum + item.rentalAmount, 0);
+      const groupId = itemRecords.length > 1 ? `${randomBytes(4).toString('hex')}-${randomBytes(2).toString('hex')}-${randomBytes(2).toString('hex')}-${randomBytes(2).toString('hex')}-${randomBytes(6).toString('hex')}` : null;
       const note = [
         'Ручная сделка из WhatsApp.',
         'Бумажный договор подписан, личность проверена менеджером.',
         `Оплата: ${reference}.`,
         managerNote && `Заметка: ${managerNote}`
       ].filter(Boolean).join(' ');
-      const order = await database.createOrder({
-        laptop_id:laptopId,
-        customer_name:name,
-        customer_phone:phone,
-        rental_start_date:startDate,
-        rental_end_date:endDate,
-        rental_days:rentalDays,
-        daily_rate:Number((rentalAmount / rentalDays).toFixed(2)),
-        discount_percent:0,
-        total_amount:rentalAmount,
-        deposit_amount:depositAmount,
-        status:'in_use',
-        delivery_type:'delivery',
-        locker_status:'client_picked_up',
-        delivery_address:deliveryAddress,
-        delivery_contact_name:name,
-        delivery_contact_phone:phone,
-        delivery_preferred_time:'Передано вручную',
-        delivery_dispatch_mode:'rentop_courier',
-        delivery_dispatched_at:startedAt,
-        rental_started_at:startedAt,
-        rental_ends_at:endsAt,
-        payment_channel:'manual_whatsapp',
-        payment_confirmed_at:startedAt,
-        entry_channel:'whatsapp',
-        admin_note:note
-      });
-      if (!order) return reply(response, 500, { error:'Не удалось создать ручную аренду.' });
+      const orders = [];
+      for (const [index, item] of itemRecords.entries()) {
+        const orderPayload = {
+          laptop_id:item.laptopId,
+          customer_name:name,
+          customer_phone:phone,
+          rental_start_date:startDate,
+          rental_end_date:endDate,
+          rental_days:rentalDays,
+          daily_rate:Number((item.rentalAmount / rentalDays).toFixed(2)),
+          discount_percent:0,
+          total_amount:item.rentalAmount,
+          // The deposit is shared by the whole deal, never copied to every
+          // device. This keeps finance and the customer account accurate.
+          deposit_amount:index === 0 ? depositAmount : 0,
+          status:'in_use',
+          delivery_type:'delivery',
+          locker_status:'client_picked_up',
+          delivery_address:deliveryAddress,
+          delivery_contact_name:name,
+          delivery_contact_phone:phone,
+          delivery_preferred_time:'Передано вручную',
+          delivery_dispatch_mode:'rentop_courier',
+          delivery_dispatched_at:startedAt,
+          rental_started_at:startedAt,
+          rental_ends_at:endsAt,
+          payment_channel:'manual_whatsapp',
+          payment_confirmed_at:startedAt,
+          entry_channel:'whatsapp',
+          admin_note:note
+        };
+        if (groupId) orderPayload.order_group_id = groupId;
+        const order = await database.createOrder(orderPayload);
+        if (!order) return reply(response, 500, { error:'Не удалось создать ручную аренду.' });
+        orders.push(order);
+      }
+      const order = orders[0];
       const payment = await database.createOrderPayment({
         order_id:order.id,
         purpose:'rental',
@@ -544,10 +572,11 @@ export default async function handler(request, response) {
         status:'paid',
         expires_at:startedAt,
         paid_at:startedAt,
-        bank_payload:{ source:'manager_manual_whatsapp', breakdown:{ rental_amount:rentalAmount, deposit_amount:depositAmount, delivery_fee:0 }, reference }
+        bank_payload:{ source:'manager_manual_whatsapp', breakdown:{ rental_amount:rentalAmount, deposit_amount:depositAmount, delivery_fee:0, order_group_id:groupId, order_ids:orders.map(item => item.id) }, reference }
       });
-      await database.createEvent({ order_id:order.id, event_type:'manager_created_manual_whatsapp_rental_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone, contract_signed:true, payment_reference:reference, rental_amount:rentalAmount, deposit_amount:depositAmount, delivery_address:deliveryAddress } });
-      return reply(response, 201, { ok:true, order:{ ...order, payment }, message:'Ручная аренда внесена как активная. Клиент увидит её в личном кабинете и сможет оформить возврат через ARCHA POINT.' });
+      await Promise.all(orders.map((item, index) => database.createEvent({ order_id:item.id, event_type:'manager_created_manual_whatsapp_rental_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone, contract_signed:true, payment_reference:reference, rental_amount:item.total_amount, total_rental_amount:rentalAmount, deposit_amount:index === 0 ? depositAmount : 0, delivery_address:deliveryAddress, order_group_id:groupId, order_ids:orders.map(grouped => grouped.id) } })));
+      const devicesLabel = orders.length === 1 ? 'ноутбук' : orders.length < 5 ? 'ноутбука' : 'ноутбуков';
+      return reply(response, 201, { ok:true, order:{ ...order, payment }, orders, message:`Успешно добавлено: ${orders.length} ${devicesLabel}. Клиент может открыть личный кабинет по номеру ${phone} — аренда уже отображается и готова к возврату через ARCHA POINT.` });
     }
     if (payload.action === 'record_laptop_buyout') {
       if (!isChiefAdmin) return reply(response, 403, { error:'Выкуп может фиксировать только главный администратор.' });

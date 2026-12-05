@@ -20,6 +20,8 @@ const manualRentalPanel = document.getElementById('manager-manual-rental-panel')
 const manualRentalCloseButton = document.getElementById('manager-manual-rental-close');
 const manualRentalForm = document.getElementById('manager-manual-rental-form');
 const manualRentalLaptop = document.getElementById('manager-manual-rental-laptop');
+const manualRentalAddLaptop = document.getElementById('manager-manual-rental-add-laptop');
+const manualRentalItems = document.getElementById('manager-manual-rental-items');
 const salesOpenButton = document.getElementById('manager-sales-open');
 const sidebarSalesButton = document.getElementById('manager-sidebar-sales');
 const salesPanel = document.getElementById('manager-sales-panel');
@@ -923,6 +925,73 @@ testSmsButton?.addEventListener('click', async () => {
   }
 });
 
+let manualRentalLaptopIds = [];
+
+function manualRentalAvailableLaptops() {
+  return rentableLaptops.filter(laptop => laptop.category === 'rent' && laptop.is_visible !== false);
+}
+
+function manualRentalDays() {
+  const start = manualRentalForm?.elements.startDate?.value;
+  const end = manualRentalForm?.elements.endDate?.value;
+  if (!start || !end) return 1;
+  const days = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000);
+  return Math.max(1, days || 1);
+}
+
+function manualRentalLaptopById(id) {
+  return manualRentalAvailableLaptops().find(laptop => String(laptop.id) === String(id));
+}
+
+function renderManualRentalLaptopChoices() {
+  if (!manualRentalLaptop) return;
+  const options = manualRentalAvailableLaptops()
+    .filter(laptop => !manualRentalLaptopIds.includes(String(laptop.id)))
+    .map(laptop => `<option value="${escape(laptop.id)}">${escape(laptop.title || laptop.name || `Ноутбук #${laptop.id}`)} · ${Number(laptop.daily_rate || laptop.dailyRate || 0).toLocaleString('ru-RU')} сом/день</option>`)
+    .join('');
+  manualRentalLaptop.innerHTML = `<option value="">Выберите фактически переданный ноутбук</option>${options}`;
+}
+
+function manualRentalItemAmount(laptop) {
+  return Math.max(1, Math.round(Number(laptop?.daily_rate || laptop?.dailyRate || 0) * manualRentalDays()));
+}
+
+function renderManualRentalItems() {
+  if (!manualRentalItems) return;
+  const selected = manualRentalLaptopIds.map(manualRentalLaptopById).filter(Boolean);
+  if (!selected.length) {
+    manualRentalItems.innerHTML = '<p class="manager-manual-rental-empty">Добавьте хотя бы один переданный ноутбук.</p>';
+    return;
+  }
+  manualRentalItems.innerHTML = `<div class="manager-manual-rental-items-head"><strong>Ноутбуки в аренде</strong><span>Сумма по всем: <b data-manual-rental-total>0</b> сом</span></div>${selected.map(laptop => {
+    const title = laptop.title || laptop.name || `Ноутбук #${laptop.id}`;
+    return `<article class="manager-manual-rental-item" data-manual-rental-item="${escape(laptop.id)}"><div><strong>${escape(title)}</strong><small>${Number(laptop.daily_rate || laptop.dailyRate || 0).toLocaleString('ru-RU')} сом/день · цена за весь срок</small></div><label>Аренда, сом<input data-manual-rental-item-amount type="number" min="1" step="1" value="${manualRentalItemAmount(laptop)}" required></label><button class="secondary" data-manual-rental-remove="${escape(laptop.id)}" type="button" aria-label="Убрать ${escape(title)}">Убрать</button></article>`;
+  }).join('')}`;
+  syncManualRentalTotal();
+}
+
+function selectedManualRentalItems() {
+  return [...(manualRentalItems?.querySelectorAll('[data-manual-rental-item]') || [])].map(item => ({
+    laptopId:item.dataset.manualRentalItem,
+    rentalAmount:Number(item.querySelector('[data-manual-rental-item-amount]')?.value || 0)
+  }));
+}
+
+function syncManualRentalTotal() {
+  const total = selectedManualRentalItems().reduce((sum, item) => sum + Math.max(0, Number(item.rentalAmount || 0)), 0);
+  const target = manualRentalItems?.querySelector('[data-manual-rental-total]');
+  if (target) target.textContent = total.toLocaleString('ru-RU');
+  return total;
+}
+
+function addManualRentalLaptop() {
+  const id = String(manualRentalLaptop?.value || '');
+  if (!id || manualRentalLaptopIds.includes(id)) return;
+  manualRentalLaptopIds = [...manualRentalLaptopIds, id];
+  renderManualRentalLaptopChoices();
+  renderManualRentalItems();
+}
+
 function showManualRentalPanel() {
   if (!manualRentalPanel || !manualRentalForm) return;
   setMobileNav(false);
@@ -932,14 +1001,15 @@ function showManualRentalPanel() {
   if (b2bPanel) b2bPanel.hidden = true;
   if (helpPanel) helpPanel.hidden = true;
   if (financePanel) financePanel.hidden = true;
-  const available = rentableLaptops.filter(laptop => laptop.category === 'rent' && laptop.is_visible !== false);
-  manualRentalLaptop.innerHTML = `<option value="">Выберите фактически переданный ноутбук</option>${available.map(laptop => `<option value="${escape(laptop.id)}">${escape(laptop.title || laptop.name || `Ноутбук #${laptop.id}`)} · ${Number(laptop.daily_rate || laptop.dailyRate || 0).toLocaleString('ru-RU')} сом/день</option>`).join('')}`;
+  manualRentalLaptopIds = [];
+  renderManualRentalLaptopChoices();
+  renderManualRentalItems();
   const startInput = manualRentalForm.elements.startDate;
   const endInput = manualRentalForm.elements.endDate;
   if (startInput && !startInput.value) startInput.value = bishkekIsoDate();
   if (endInput && !endInput.value) endInput.value = moveIsoDate(startInput?.value || bishkekIsoDate(), { days:1 });
   manualRentalPanel.hidden = false;
-  statusEl.textContent = 'Внесите только уже состоявшуюся сделку: эта форма не создаёт QR и не списывает деньги.';
+  statusEl.textContent = 'Внесите только уже состоявшуюся сделку. Для аренды в один день укажите одинаковые даты — система посчитает один день.';
   manualRentalForm.elements.customerName?.focus();
 }
 function closeManualRentalPanel() {
@@ -973,6 +1043,17 @@ manualRentalCloseButton?.addEventListener('click', closeManualRentalPanel);
 salesOpenButton?.addEventListener('click', showSalesPanel);
 sidebarSalesButton?.addEventListener('click', showSalesPanel);
 salesCloseButton?.addEventListener('click', closeSalesPanel);
+manualRentalAddLaptop?.addEventListener('click', addManualRentalLaptop);
+manualRentalItems?.addEventListener('click', event => {
+  const button = event.target.closest('[data-manual-rental-remove]');
+  if (!button) return;
+  manualRentalLaptopIds = manualRentalLaptopIds.filter(id => id !== String(button.dataset.manualRentalRemove));
+  renderManualRentalLaptopChoices();
+  renderManualRentalItems();
+});
+manualRentalItems?.addEventListener('input', event => {
+  if (event.target.matches('[data-manual-rental-item-amount]')) syncManualRentalTotal();
+});
 
 // A manager often types the local nine digits copied from WhatsApp.  The
 // server correctly stores every customer under the canonical +996 number, so
@@ -994,14 +1075,15 @@ manualRentalForm?.addEventListener('submit', async event => {
   const submit = manualRentalForm.querySelector('[type="submit"]');
   const fields = new FormData(manualRentalForm);
   const customerPhone = normalizeManualRentalPhoneInput();
+  const items = selectedManualRentalItems();
   const payload = {
     action:'create_manual_rental',
-    laptopId:fields.get('laptopId'), customerName:fields.get('customerName'), customerPhone,
-    startDate:fields.get('startDate'), endDate:fields.get('endDate'), rentalAmount:fields.get('rentalAmount'),
+    items, customerName:fields.get('customerName'), customerPhone,
+    startDate:fields.get('startDate'), endDate:fields.get('endDate'),
     depositAmount:fields.get('depositAmount'), paymentReference:fields.get('paymentReference'),
     deliveryAddress:fields.get('deliveryAddress'), managerNote:fields.get('managerNote'), contractSigned:fields.get('contractSigned') === 'on'
   };
-  if (!payload.laptopId || !payload.customerName || !payload.customerPhone || !payload.startDate || !payload.endDate || !payload.rentalAmount || !payload.paymentReference || !payload.deliveryAddress || !payload.contractSigned) {
+  if (!items.length || items.some(item => !item.laptopId || !Number.isFinite(item.rentalAmount) || item.rentalAmount <= 0) || !payload.customerName || !payload.customerPhone || !payload.startDate || !payload.endDate || !payload.paymentReference || !payload.deliveryAddress || !payload.contractSigned) {
     statusEl.textContent = 'Заполните обязательные поля и подтвердите бумажный договор.';
     return;
   }
@@ -1012,7 +1094,8 @@ manualRentalForm?.addEventListener('submit', async event => {
     statusEl.textContent = 'Введите номер клиента полностью: +996XXXXXXXXX.';
     return;
   }
-  if (!window.confirm('Создать активную аренду из уже состоявшейся сделки? QR не будет создан, деньги не будут списаны. Ноутбук сразу заблокируется в учёте.')) return;
+  const itemCount = items.length;
+  if (!window.confirm(`Создать активную аренду: ${itemCount} ${itemCount === 1 ? 'ноутбук' : itemCount < 5 ? 'ноутбука' : 'ноутбуков'}? QR не будет создан, деньги не будут списаны. Всё сразу появится у клиента в личном кабинете.`)) return;
   const original = submit.textContent;
   submit.disabled = true;
   submit.textContent = 'Создаём…';
