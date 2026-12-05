@@ -105,6 +105,7 @@ const date = value => value ? new Intl.DateTimeFormat('ru-RU', { day:'numeric', 
 function notificationLabel(eventType) {
   const type = String(eventType || '');
   if (type === 'customer_sms_documents_accepted') return 'Документы приняты';
+  if (type === 'customer_sms_offer_confirmed') return 'Оферта подтверждена';
   if (type.startsWith('customer_sms_invoice_ready_')) return 'QR-счёт подготовлен';
   if (type.startsWith('customer_sms_payment_confirmed_')) return 'Оплата подтверждена';
   if (type.startsWith('customer_sms_extension_rejected_')) return 'Продление отклонено';
@@ -928,6 +929,7 @@ testTelegramButton?.addEventListener('click', async () => {
   }
 });
 testSmsButton?.addEventListener('click', async () => {
+  if (!window.confirm('Отправить ТОЛЬКО на ваш рабочий номер тестовое SMS «проверка API»? Клиентам оно не отправляется.')) return;
   testSmsButton.disabled = true;
   const original = testSmsButton.textContent;
   testSmsButton.textContent = 'Отправляем…';

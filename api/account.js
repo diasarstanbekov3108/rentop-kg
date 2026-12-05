@@ -3,6 +3,7 @@ import { loadConfig } from '../server/src/config.js';
 import { createSupabaseApi } from '../server/src/supabase.js';
 import { createNikitaSmsClient, normalizeKyrgyzPhone } from '../server/src/sms.js';
 import { createTelegramApi } from '../server/src/telegram.js';
+import { sendCustomerSmsOnce } from '../server/src/customer-sms.js';
 
 // Keep the original host-only cookie, but also issue a compatible HttpOnly
 // cookie. Some mobile browsers were rejecting the __Host-prefixed value on
@@ -391,6 +392,14 @@ export default async function handler(request, response) {
         const verifiedAt = new Date().toISOString();
         await database.updateOrder(order.id, { offer_otp_verified_at:verifiedAt, offer_otp_hash:null, offer_otp_expires_at:null, offer_consent_ip:clientIp(request) || null, offer_consent_user_agent:String(request.headers['user-agent'] || '').slice(0, 300) || null });
         await database.createEvent({ order_id:order.id, event_type:'offer_sms_consent_verified_from_cabinet', actor_type:'customer', metadata:{ offer_version:order.offer_version || config.offerVersion, phone:session.phone, ip:clientIp(request) || null, user_agent:String(request.headers['user-agent'] || '').slice(0, 300) } });
+        await sendCustomerSmsOnce({
+          config,
+          database,
+          order,
+          eventType:'customer_sms_offer_confirmed',
+          text:`RENTOP.KG: оферта по заявке ${orderRef(order)} подтверждена. Мы проверим документы и сообщим о следующем шаге в личном кабинете.`,
+          metadata:{ offer_version:order.offer_version || config.offerVersion, verified_at:verifiedAt }
+        });
         return json(response, 200, { ok:true, verifiedAt });
       }
       if (payload.action === 'document_correction_request') {
