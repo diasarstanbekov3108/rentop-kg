@@ -585,6 +585,34 @@ export default async function handler(request, response) {
       const devicesLabel = orders.length === 1 ? 'ноутбук' : orders.length < 5 ? 'ноутбука' : 'ноутбуков';
       return reply(response, 201, { ok:true, order:{ ...order, payment }, orders, message:`Успешно добавлено: ${orders.length} ${devicesLabel}. Клиент может открыть личный кабинет по номеру ${phone} — аренда уже отображается и готова к возврату через ARCHA POINT.` });
     }
+    if (payload.action === 'correct_manual_rental_term') {
+      if (!isChiefAdmin) return reply(response, 403, { error:'Исправлять срок ручной сделки может только главный администратор.' });
+      const order = await database.getOrder(String(payload.orderId || ''));
+      if (!order) return reply(response, 404, { error:'Заявка не найдена.' });
+      const isManualContract = String(order.entry_channel || '') === 'whatsapp' || String(order.payment_channel || '') === 'manual_whatsapp';
+      if (!isManualContract) return reply(response, 409, { error:'Этот инструмент доступен только для ручной сделки по бумажному договору.' });
+      if (!['issued','in_use'].includes(String(order.status || ''))) return reply(response, 409, { error:'Срок можно исправить только пока аренда активна и возврат ещё не начат.' });
+      const endDate = isoCalendarDate(payload.endDate);
+      if (!endDate || endDate < String(order.rental_start_date || '')) return reply(response, 400, { error:'Дата возврата не может быть раньше даты выдачи.' });
+      const group = order.order_group_id ? await database.listOrdersByGroupId(order.order_group_id) : [order];
+      const orders = group.length ? group : [order];
+      if (orders.some(item => !['issued','in_use'].includes(String(item.status || '')))) return reply(response, 409, { error:'В сделке несколько устройств: срок нельзя менять, пока хотя бы по одному уже начат возврат.' });
+      const conflicts = await Promise.all(orders.map(item => database.findOverlappingBlockingOrder(item.id, item.laptop_id, item.rental_start_date, endDate === item.rental_start_date ? addCalendarDays(endDate, 1) : endDate)));
+      const conflict = conflicts.find(Boolean);
+      if (conflict) return reply(response, 409, { error:`Ноутбук занят на этот срок другой заявкой: ${String(conflict.id).slice(0, 8).toUpperCase()}.` });
+      const corrected = await Promise.all(orders.map(async item => {
+        const days = Math.max(1, Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${item.rental_start_date}T00:00:00Z`)) / 86_400_000));
+        const updated = await database.updateOrder(item.id, {
+          rental_end_date:endDate,
+          rental_days:days,
+          daily_rate:Number((Number(item.total_amount || 0) / days).toFixed(2)),
+          rental_ends_at:new Date(`${endDate}T23:59:59+06:00`).toISOString()
+        });
+        await database.createEvent({ order_id:item.id, event_type:'chief_admin_corrected_manual_rental_term_from_web', actor_type:'chief_admin', metadata:{ manager_phone:session.phone, previous_end_date:item.rental_end_date, corrected_end_date:endDate, previous_days:item.rental_days, corrected_days:days, total_amount:item.total_amount } });
+        return updated;
+      }));
+      return reply(response, 200, { ok:true, order:corrected.find(item => String(item?.id) === String(order.id)) || corrected[0], orders:corrected, message:'Срок по бумажному договору исправлен. Сумма аренды и залог не менялись.' });
+    }
     if (payload.action === 'record_laptop_buyout') {
       if (!isChiefAdmin) return reply(response, 403, { error:'Выкуп может фиксировать только главный администратор.' });
       const order = await database.getOrder(String(payload.orderId || ''));
