@@ -343,6 +343,12 @@ export default async function handler(request, response) {
         const documents = documentsByOrder.get(String(order.id)) || [];
         const requests = requestsByOrder.get(String(order.id)) || [];
         const payments = paymentsByOrder.get(String(order.id)) || [];
+        // Older Supabase schemas can make the order-list fallback omit
+        // entry_channel. The manual payment record is still reliable, so
+        // expose an explicit flag for the manager UI in that situation.
+        const isManualContract = String(order.entry_channel || '') === 'whatsapp'
+          || String(order.payment_channel || '') === 'manual_whatsapp'
+          || payments.some(payment => String(payment.provider || '') === 'manual' || String(payment.operation_id || '').startsWith('MANUAL-'));
         const supportCases = supportCasesByOrder.get(String(order.id)) || [];
         const benefits = benefitsByPhone.get(String(order.customer_phone || '')) || [];
         return {
@@ -357,6 +363,7 @@ export default async function handler(request, response) {
           balancePayment:payments.find(payment => payment.purpose === 'balance') || null,
           payment:payments.find(payment => payment.purpose === 'balance') || payments.find(payment => payment.purpose === 'rental') || payments.find(payment => payment.purpose === 'reservation') || null,
           payments,
+          is_manual_contract:isManualContract,
           benefits,
           supportCases,
           notifications:notificationsByOrder.get(String(order.id)) || [],
