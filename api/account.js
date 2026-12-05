@@ -436,8 +436,12 @@ export default async function handler(request, response) {
         const byteSize = Number(payload.byteSize);
         const fileName = String(payload.fileName || 'document').replace(/[\\/\0]/g, '_').slice(0, 180);
         if (ALTERNATIVE_SECURITY_TYPES.has(kind) && order.alternative_security_status !== 'requested') return json(response, 409, { error:'Этап дополнительной проверки закрыт или ещё не открыт менеджером.' });
-        if (kind !== 'benefit_proof' && !order.offer_accepted_at) return json(response, 409, { error:'Перед отправкой документов ознакомьтесь и согласитесь с публичной офертой.' });
-        if (kind !== 'benefit_proof' && config.offerSmsConsentRequired && !order.offer_otp_verified_at) return json(response, 409, { error:'Подтвердите согласие с офертой одноразовым кодом.' });
+        // Return evidence is not a new application document. A customer who
+        // already received a device must be able to add the return video even
+        // if the rental was entered later from a signed paper contract.
+        const returnEvidence = kind === 'return_video' && ['in_use','return_requested','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned'].includes(String(order.status || ''));
+        if (kind !== 'benefit_proof' && !returnEvidence && !order.offer_accepted_at) return json(response, 409, { error:'Перед отправкой документов ознакомьтесь и согласитесь с публичной офертой.' });
+        if (kind !== 'benefit_proof' && !returnEvidence && config.offerSmsConsentRequired && !order.offer_otp_verified_at) return json(response, 409, { error:'Подтвердите согласие с офертой одноразовым кодом.' });
         if (!DOCUMENT_TYPES.has(kind) || !path.startsWith(`${order.id}/${kind}/`) || !DOCUMENT_MIME_TYPES.has(contentType) || !Number.isInteger(byteSize) || byteSize < 1 || byteSize > MAX_DOCUMENT_BYTES) {
           return json(response, 400, { error:'Не удалось зарегистрировать документ.' });
         }
