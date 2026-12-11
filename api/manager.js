@@ -1223,6 +1223,14 @@ export default async function handler(request, response) {
       await database.createEvent({ order_id:order.id, event_type:'manager_confirmed_physical_return_collection_from_web', actor_type:'manager', metadata:{ return_method:order.return_method, manager_phone:session.phone } });
       return reply(response, 200, { ok:true, order:updated, message:'Физическое получение отмечено. Теперь проведите итоговый осмотр и акт.' });
     }
+    if (payload.action === 'confirm_archa_locker_retrieval') {
+      const order = await database.getOrder(String(payload.orderId || ''));
+      if (!order || order.status !== 'awaiting_return_dropoff' || order.return_method !== 'arca_locker' || !['return_access_sent','return_access_received'].includes(String(order.locker_status || ''))) return reply(response, 409, { error:'Эта заявка сейчас не ожидает возврат в ячейку ARCHA POINT.' });
+      const retrievedAt = new Date().toISOString();
+      const updated = await database.updateOrder(order.id, { status:'awaiting_return_collection', locker_status:'return_deposited' });
+      await database.createEvent({ order_id:order.id, event_type:'manager_confirmed_archa_locker_retrieval_without_customer_click_from_web', actor_type:'manager', metadata:{ previous_status:order.status, retrieved_at:retrievedAt, manager_phone:session.phone } });
+      return reply(response, 200, { ok:true, order:updated, message:'Фактический забор из ячейки зафиксирован. Теперь проведите итоговый осмотр.' });
+    }
     if (payload.action === 'complete_archa_locker_return') {
       const order = await database.getOrder(String(payload.orderId || ''));
       const returnConditionNote = String(payload.returnConditionNote || '').trim().replace(/\s+/g, ' ').slice(0, 2000);
