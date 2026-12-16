@@ -130,9 +130,9 @@ export async function generateBakaiQr(config, { operationId, amount, comment, tt
   let body;
   let meta;
   try {
-    // The enabled Bakai Business service is the regular "Создание QR-кода
-    // для оплаты". Its documented endpoint is GenerateQR; operationID is
-    // enough to reconcile the webhook with the Rentop order.
+    // Match the active Bakai Business Swagger contract exactly. The plain
+    // GenerateQR service accepts these four fields; omit fields absent from
+    // the contract so the request matches the Bank's working Swagger example.
     ({ body, meta } = await bankRequest(config, '/api/Qr/GenerateQR', {
       method:'POST',
       headers:{ Authorization:`Bearer ${token}` },
@@ -140,9 +140,7 @@ export async function generateBakaiQr(config, { operationId, amount, comment, tt
         accountNo:config.bakai.accountNo,
         currencyId:SOM_CURRENCY_ID,
         amount:Number(amount),
-        operationID:operationId,
-        qrTtlUnits:2,
-        qrTtl:Math.max(1, Math.min(Number(ttlHours) || 24, 24))
+        operationID:operationId
       })
     }));
   } catch (error) {
