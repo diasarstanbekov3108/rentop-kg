@@ -93,9 +93,11 @@ export function loadConfig(env = process.env) {
     offerSmsConsentRequired: String(env.OFFER_SMS_CONSENT_REQUIRED || 'true').trim().toLowerCase() !== 'false',
     bakai: {
       baseUrl: (env.BAKAI_API_BASE_URL || 'https://openbanking-api.bakai.kg').replace(/\/$/, ''),
-      // A saved bearer token is retained as a fallback. When login/password
-      // are present, Bakai issues a fresh token for each protected request.
-      apiToken: String(env.BAKAI_API_TOKEN || '').trim(),
+      // The bearer token is issued after the one-time Bakai API credentials
+      // are used. Rentop sends that issued token for QR requests.
+      // Bakai displays the token together with the "Bearer" scheme in some
+      // screens. Store either form safely, but send the scheme exactly once.
+      apiToken: String(env.BAKAI_API_TOKEN || '').trim().replace(/^Bearer\s+/i, '').replace(/\s+/g, ''),
       login: String(env.BAKAI_API_LOGIN || '').trim(),
       password: String(env.BAKAI_API_PASSWORD || '').trim(),
       accountNo: String(env.BAKAI_ACCOUNT_NO || '').trim(),

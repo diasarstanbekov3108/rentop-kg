@@ -62,7 +62,7 @@ async function bankRequest(config, path, options = {}) {
     const response = await fetch(`${config.bakai.baseUrl}${path}`, {
       ...options,
       signal:controller.signal,
-      headers: { 'content-type':'application/json', ...(options.headers || {}) }
+      headers: { accept:'application/json', 'content-type':'application/json', ...(options.headers || {}) }
     });
     const rawBody = await response.text();
     let body = {};
