@@ -7,6 +7,43 @@ function responseValue(body, ...names) {
   return Object.entries(body || {}).find(([key]) => wanted.has(key.toLowerCase()))?.[1] || null;
 }
 
+function nestedResponseValue(body, ...names) {
+  const wanted = new Set(names.map((name) => String(name).replace(/[^a-z0-9]/gi, '').toLowerCase()));
+  const queue = [{ value:body, depth:0 }];
+  const visited = new Set();
+  while (queue.length) {
+    const { value, depth } = queue.shift();
+    if (!value || typeof value !== 'object' || visited.has(value)) continue;
+    visited.add(value);
+    for (const [key, item] of Object.entries(value)) {
+      if (wanted.has(key.replace(/[^a-z0-9]/gi, '').toLowerCase()) && item !== null && item !== undefined && item !== '') return item;
+      if (depth < 3 && item && typeof item === 'object') queue.push({ value:item, depth:depth + 1 });
+    }
+  }
+  return null;
+}
+
+function responseFieldNames(body) {
+  const queue = [{ value:body, depth:0 }];
+  const visited = new Set();
+  const names = new Set();
+  while (queue.length) {
+    const { value, depth } = queue.shift();
+    if (!value || typeof value !== 'object' || visited.has(value)) continue;
+    visited.add(value);
+    for (const [key, item] of Object.entries(value)) {
+      names.add(key.replace(/[^a-zA-Z0-9_]/g, ''));
+      if (depth < 2 && item && typeof item === 'object') queue.push({ value:item, depth:depth + 1 });
+    }
+  }
+  return [...names].join(', ').slice(0, 200);
+}
+
+function isImagePayload(value) {
+  const text = String(value || '').trim();
+  return /^data:image\//i.test(text) || /^(iVBORw0|\/9j\/|R0lGOD|PHN2Zy)/.test(text);
+}
+
 function safeDetails(value) {
   if (typeof value === 'string') return value.slice(0, 700);
   if (!value || typeof value !== 'object') return '';
@@ -86,9 +123,22 @@ export async function generateBakaiQr(config, { operationId, amount, comment, tt
   } catch (error) {
     throw new Error(`Ошибка создания QR Bakai (GenerateQR): ${error.message}`);
   }
-  const qrImage = responseValue(body, 'qrImage', 'QRImage', 'qr_image');
-  const qrImageWithFrame = responseValue(body, 'qrImageWithFrame', 'QRImageWithFrame', 'qr_image_with_frame');
-  const qrLink = responseValue(body, 'qrLink', 'QRLink', 'qr_link');
-  if (!qrLink && !qrImage && !qrImageWithFrame) throw new Error('Bakai не вернул QR-код или ссылку на оплату.');
+  // Bakai has returned the payload in different wrappers for different
+  // Business environments (data/result/response) and uses both QRImage and
+  // QRCode naming. Read only known QR fields, never persist an arbitrary bank
+  // payload as an image or public link.
+  const qrImageCandidate = nestedResponseValue(body, 'qrImage', 'QRImage', 'qr_image', 'qrImageBase64', 'qrBase64');
+  const framedCandidate = nestedResponseValue(body, 'qrImageWithFrame', 'QRImageWithFrame', 'qr_image_with_frame');
+  const linkCandidate = nestedResponseValue(body, 'qrLink', 'QRLink', 'qr_link', 'paymentLink', 'paymentUrl', 'url');
+  const codeCandidate = nestedResponseValue(body, 'qrCode', 'QRCode', 'qr_code', 'qrData', 'qr_data');
+  const qrImage = isImagePayload(qrImageCandidate) ? String(qrImageCandidate).trim() : (isImagePayload(codeCandidate) ? String(codeCandidate).trim() : null);
+  const qrImageWithFrame = isImagePayload(framedCandidate) ? String(framedCandidate).trim() : null;
+  const qrLink = typeof linkCandidate === 'string' && /^https?:\/\//i.test(linkCandidate.trim())
+    ? linkCandidate.trim()
+    : (typeof codeCandidate === 'string' && /^https?:\/\//i.test(codeCandidate.trim()) ? codeCandidate.trim() : null);
+  if (!qrLink && !qrImage && !qrImageWithFrame) {
+    const fields = responseFieldNames(body) || 'пустой ответ';
+    throw new Error(`Bakai ответил без QR-кода. Поля ответа: ${fields || 'пустой ответ'}. Проверьте доступ к GenerateQR и настройки счёта. Счёт Rentop не создан.`);
+  }
   return { ...body, qrImage, qrImageWithFrame, qrLink };
 }
