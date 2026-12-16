@@ -2,11 +2,6 @@ import { randomBytes } from 'node:crypto';
 
 const SOM_CURRENCY_ID = 417;
 
-function responseValue(body, ...names) {
-  const wanted = new Set(names.map((name) => name.toLowerCase()));
-  return Object.entries(body || {}).find(([key]) => wanted.has(key.toLowerCase()))?.[1] || null;
-}
-
 function nestedResponseValue(body, ...names) {
   const wanted = new Set(names.map((name) => String(name).replace(/[^a-z0-9]/gi, '').toLowerCase()));
   const queue = [{ value:body, depth:0 }];
@@ -75,7 +70,14 @@ async function bankRequest(config, path, options = {}) {
       try { body = JSON.parse(rawBody); } catch { body = rawBody.trim(); }
     }
     if (!response.ok) throw bankError(response, body);
-    return body;
+    return {
+      body,
+      meta:{
+        status:response.status,
+        contentType:response.headers.get('content-type') || 'не указан',
+        requestId:response.headers.get('x-request-id') || response.headers.get('request-id') || ''
+      }
+    };
   } catch (error) {
     if (error?.name === 'AbortError') throw new Error(`Bakai не ответил за 8 секунд на ${path}. Проверьте доступ API у Банка и повторите позже.`);
     throw error;
@@ -85,16 +87,37 @@ async function bankRequest(config, path, options = {}) {
 }
 
 export function getBakaiToken(config) {
-  if (!config.bakai.enabled) throw new Error('Интеграция Bakai ещё не настроена: добавьте BAKAI_API_TOKEN и расчётный счёт в Vercel.');
+  if (!config.bakai.apiToken) throw new Error('В Vercel не задан резервный BAKAI_API_TOKEN.');
   return config.bakai.apiToken;
 }
 
+async function createBakaiToken(config) {
+  if (!config.bakai.login || !config.bakai.password) return null;
+  let body;
+  try {
+    ({ body } = await bankRequest(config, '/Auth/Login', {
+      method:'POST',
+      body:JSON.stringify({ login:config.bakai.login, password:config.bakai.password })
+    }));
+  } catch (error) {
+    throw new Error(`Не удалось обновить токен Bakai: ${error.message}`);
+  }
+  const token = nestedResponseValue(body, 'token', 'accessToken', 'access_token', 'jwt');
+  if (typeof token !== 'string' || !token.trim()) throw new Error('Bakai не вернул токен после авторизации. Проверьте BAKAI_API_LOGIN и BAKAI_API_PASSWORD в Vercel.');
+  return token.trim();
+}
+
+async function activeBakaiToken(config) {
+  if (!config.bakai.enabled) throw new Error('Интеграция Bakai ещё не настроена: добавьте расчётный счёт и данные Bakai в Vercel.');
+  // A bearer token copied from Bakai Business can expire. When the integration
+  // credentials are present, obtain a new token for the current request rather
+  // than leaving QR creation dependent on a value pasted weeks ago.
+  return (await createBakaiToken(config)) || getBakaiToken(config);
+}
+
 export async function verifyBakaiToken(config) {
-  const token = getBakaiToken(config);
-  // Bakai grants a token only the scopes of the selected external service.
-  // Calling an unrelated directory endpoint makes a valid QR-only token look
-  // invalid with 401. QR creation is the authoritative safe validation.
-  return token;
+  await activeBakaiToken(config);
+  return true;
 }
 
 export function makePaymentOperationId(orderId) {
@@ -102,13 +125,14 @@ export function makePaymentOperationId(orderId) {
 }
 
 export async function generateBakaiQr(config, { operationId, amount, comment, ttlHours = 24 }) {
-  const token = getBakaiToken(config);
+  const token = await activeBakaiToken(config);
   let body;
+  let meta;
   try {
     // The enabled Bakai Business service is the regular "Создание QR-кода
     // для оплаты". Its documented endpoint is GenerateQR; operationID is
     // enough to reconcile the webhook with the Rentop order.
-    body = await bankRequest(config, '/api/Qr/GenerateQR', {
+    ({ body, meta } = await bankRequest(config, '/api/Qr/GenerateQR', {
       method:'POST',
       headers:{ Authorization:`Bearer ${token}` },
       body:JSON.stringify({
@@ -119,7 +143,7 @@ export async function generateBakaiQr(config, { operationId, amount, comment, tt
         qrTtlUnits:2,
         qrTtl:Math.max(1, Math.min(Number(ttlHours) || 24, 24))
       })
-    });
+    }));
   } catch (error) {
     throw new Error(`Ошибка создания QR Bakai (GenerateQR): ${error.message}`);
   }
@@ -138,7 +162,8 @@ export async function generateBakaiQr(config, { operationId, amount, comment, tt
     : (typeof codeCandidate === 'string' && /^https?:\/\//i.test(codeCandidate.trim()) ? codeCandidate.trim() : null);
   if (!qrLink && !qrImage && !qrImageWithFrame) {
     const fields = responseFieldNames(body) || 'пустой ответ';
-    throw new Error(`Bakai ответил без QR-кода. Поля ответа: ${fields || 'пустой ответ'}. Проверьте доступ к GenerateQR и настройки счёта. Счёт Rentop не создан.`);
+    const responseDetails = `HTTP ${meta?.status || '—'}, ${meta?.contentType || 'тип не указан'}${meta?.requestId ? `, запрос ${meta.requestId}` : ''}`;
+    throw new Error(`Bakai принял запрос, но не вернул QR-код (${responseDetails}; поля: ${fields}). Счёт Rentop не сохранён.`);
   }
   return { ...body, qrImage, qrImageWithFrame, qrLink };
 }

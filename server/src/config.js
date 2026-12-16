@@ -93,12 +93,14 @@ export function loadConfig(env = process.env) {
     offerSmsConsentRequired: String(env.OFFER_SMS_CONSENT_REQUIRED || 'true').trim().toLowerCase() !== 'false',
     bakai: {
       baseUrl: (env.BAKAI_API_BASE_URL || 'https://openbanking-api.bakai.kg').replace(/\/$/, ''),
-      // Login/password from Bakai Business are used once in Swagger to obtain
-      // this bearer token. The application must never try to consume them again.
+      // A saved bearer token is retained as a fallback. When login/password
+      // are present, Bakai issues a fresh token for each protected request.
       apiToken: String(env.BAKAI_API_TOKEN || '').trim(),
+      login: String(env.BAKAI_API_LOGIN || '').trim(),
+      password: String(env.BAKAI_API_PASSWORD || '').trim(),
       accountNo: String(env.BAKAI_ACCOUNT_NO || '').trim(),
       webhookBearerToken: env.BAKAI_WEBHOOK_BEARER_TOKEN || '',
-      enabled: Boolean(String(env.BAKAI_API_TOKEN || '').trim() && env.BAKAI_ACCOUNT_NO)
+      enabled: Boolean(env.BAKAI_ACCOUNT_NO && (String(env.BAKAI_API_TOKEN || '').trim() || (String(env.BAKAI_API_LOGIN || '').trim() && String(env.BAKAI_API_PASSWORD || '').trim())))
     }
   });
 }
