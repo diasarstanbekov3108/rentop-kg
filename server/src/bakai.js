@@ -109,14 +109,15 @@ async function createBakaiToken(config) {
 
 async function activeBakaiToken(config) {
   if (!config.bakai.enabled) throw new Error('Интеграция Bakai ещё не настроена: добавьте расчётный счёт и данные Bakai в Vercel.');
-  // A bearer token copied from Bakai Business can expire. When the integration
-  // credentials are present, obtain a new token for the current request rather
-  // than leaving QR creation dependent on a value pasted weeks ago.
-  return (await createBakaiToken(config)) || getBakaiToken(config);
+  // The enabled external Bakai service provides its own bearer token. Do not
+  // replace it with mobile/Business app credentials: those credentials are for
+  // the user interface and are not an Open Banking API token.
+  if (config.bakai.apiToken) return getBakaiToken(config);
+  return createBakaiToken(config);
 }
 
 export async function verifyBakaiToken(config) {
-  await activeBakaiToken(config);
+  getBakaiToken(config);
   return true;
 }
 

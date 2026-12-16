@@ -1018,7 +1018,7 @@ export default async function handler(request, response) {
     }
     if (payload.action === 'check_bakai_connection') {
       await verifyBakaiToken(config);
-      return reply(response, 200, { ok:true, message:'Подключение к Bakai подтверждено. QR и платёж не создавались.' });
+      return reply(response, 200, { ok:true, message:'API bearer-токен Bakai сохранён. QR и платёж не создавались.' });
     }
     if (payload.action === 'advance_order') {
       let order = await database.getOrder(String(payload.orderId || ''));
