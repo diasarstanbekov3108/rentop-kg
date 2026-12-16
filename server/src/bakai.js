@@ -164,7 +164,7 @@ export async function generateBakaiQr(config, { operationId, amount, comment, tt
   if (!qrLink && !qrImage && !qrImageWithFrame) {
     const fields = responseFieldNames(body) || 'пустой ответ';
     const responseDetails = `HTTP ${meta?.status || '—'}, ${meta?.contentType || 'тип не указан'}${meta?.requestId ? `, запрос ${meta.requestId}` : ''}`;
-    throw new Error(`Bakai принял запрос, но не вернул QR-код (${responseDetails}; поля: ${fields}). Счёт Rentop не сохранён.`);
+    throw new Error(`Bakai вернул не API-ответ (${responseDetails}; поля: ${fields}). QR банком не подтверждён, счёт Rentop не сохранён.`);
   }
   return { ...body, qrImage, qrImageWithFrame, qrLink };
 }
