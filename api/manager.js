@@ -333,6 +333,7 @@ export default async function handler(request, response) {
       const requestsByOrder = by(allRequests, 'order_id');
       const paymentsByOrder = by(allPayments, 'order_id');
       const supportCasesByOrder = by(allSupportCases, 'order_id');
+      const eventsByOrder = by(allOrderEvents, 'order_id');
       const notificationsByOrder = by((allOrderEvents || []).filter(event => isCustomerNotificationEvent(event.event_type)), 'order_id');
       const benefitsByPhone = by(allBenefits, 'phone');
       const returnHandoffOrders = new Set((returnHandoffEvents || []).map(event => String(event.order_id)));
@@ -366,6 +367,7 @@ export default async function handler(request, response) {
           is_manual_contract:isManualContract,
           benefits,
           supportCases,
+          events:eventsByOrder.get(String(order.id)) || [],
           notifications:notificationsByOrder.get(String(order.id)) || [],
           is_test:testOrderIds.has(String(order.id)),
           returnHandoffPrepared:returnHandoffOrders.has(String(order.id))
@@ -1376,6 +1378,43 @@ export default async function handler(request, response) {
       await notifyCustomerAboutInvoice(config, database, order, payment, 'счёт на аренду');
       return reply(response, 201, { ok:true, payment });
     }
+    if (payload.action === 'create_backup_payment') {
+      const order = await database.getOrder(String(payload.orderId || ''));
+      if (!order) return reply(response, 404, { error:'Заявка не найдена.' });
+      if (order.status !== 'awaiting_payment') return reply(response, 409, { error:'Резервный QR можно создать только для заявки, ожидающей оплату.' });
+      const groupedOrders = await invoiceOrders(database, order);
+      if (groupedOrders.some(item => item.status !== 'awaiting_payment')) return reply(response, 409, { error:'Не все ноутбуки в этом заказе готовы к оплате.' });
+      const groupPayments = (await Promise.all(groupedOrders.map(item => database.getOrderPayment(item.id).catch(() => null)))).filter(Boolean);
+      if (groupPayments.some(item => item.status === 'paid')) return reply(response, 409, { error:'Этот заказ уже оплачен.' });
+      if (groupPayments.some(item => item.status === 'awaiting_payment' && new Date(item.expires_at) > new Date())) return reply(response, 409, { error:'Для этого заказа уже создан активный QR. Сначала отзовите его.' });
+      const defaultRentalAmount = groupedOrders.reduce((sum, item) => sum + Number(item.total_amount || 0), 0);
+      const defaultDepositAmount = groupedOrders.reduce((sum, item) => sum + Number(item.deposit_amount || 0), 0);
+      const rentalAmount = Number(payload.rentalAmount ?? defaultRentalAmount);
+      const depositAmount = Number(payload.depositAmount ?? defaultDepositAmount);
+      const deliveryChargeMode = order.delivery_type === 'delivery' && payload.deliveryChargeMode === 'rentop' ? 'rentop' : 'external';
+      const deliveryFee = deliveryChargeMode === 'rentop' ? Number(payload.deliveryFee || 0) : 0;
+      const amount = rentalAmount + depositAmount + deliveryFee;
+      if (!Number.isFinite(rentalAmount) || rentalAmount < 0 || !Number.isFinite(depositAmount) || depositAmount < 0 || !Number.isFinite(deliveryFee) || deliveryFee < 0 || deliveryFee > 100_000 || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) return reply(response, 400, { error:'Проверьте суммы аренды, залога и доставки.' });
+      const operationId = `BACKUP-${makePaymentOperationId(order.id)}`;
+      const reference = String(order.id).slice(0, 8).toUpperCase();
+      const comment = `Rentop ${reference}`;
+      const itemBreakdown = groupedOrders.map(item => ({ order_id:item.id, laptop_id:item.laptop_id, rental_amount:Number(item.total_amount || 0), deposit_amount:Number(item.deposit_amount || 0) }));
+      const payment = await database.createOrderPayment({
+        order_id:order.id,
+        provider:'backup_qr',
+        operation_id:operationId,
+        amount,
+        currency_id:417,
+        comment,
+        qr_image:config.backupPayment.qrImageUrl,
+        bank_payload:{ source:'manager_backup_static_qr', provider_name:config.backupPayment.providerName, manual_receipt_required:true, breakdown:{ rental_amount:rentalAmount, deposit_amount:depositAmount, delivery_fee:deliveryFee, delivery_charge_mode:deliveryChargeMode, items:itemBreakdown, order_group_id:order.order_group_id || null, order_ids:groupedOrders.map(item => item.id) } },
+        status:'awaiting_payment',
+        expires_at:new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+      });
+      await Promise.all(groupedOrders.map(item => database.createEvent({ order_id:item.id, event_type:'backup_qr_created_from_web', actor_type:'manager', metadata:{ operation_id:operationId, amount, rental_amount:rentalAmount, deposit_amount:depositAmount, delivery_fee:deliveryFee, order_group_id:order.order_group_id || null } }).catch(error => console.error('Backup QR audit event failed:', error.message))));
+      await notifyCustomerAboutInvoice(config, database, order, payment, 'резервный счёт на аренду');
+      return reply(response, 201, { ok:true, payment });
+    }
     if (payload.action === 'create_reservation_bakai_payment') {
       const order = await database.getOrder(String(payload.orderId || ''));
       if (!order || order.status !== 'awaiting_payment') return reply(response, 409, { error:'Предоплату можно выставить только после проверки документов и до полной оплаты.' });
@@ -1525,7 +1564,7 @@ export default async function handler(request, response) {
       const payment = await database.getOrderPayment(order.id).catch(() => null);
       if (!payment || payment.status !== 'awaiting_payment') return reply(response, 409, { error:'Активный QR для этой заявки не найден.' });
       const revoked = await database.updateOrderPayment(payment.id, { status:'revoked' });
-      await database.createEvent({ order_id:order.id, event_type:'bakai_payment_revoked_from_web', actor_type:'manager', metadata:{ operation_id:payment.operation_id } }).catch(error => console.error('Bakai revocation audit event failed:', error.message));
+      await database.createEvent({ order_id:order.id, event_type:payment.provider === 'backup_qr' ? 'backup_qr_revoked_from_web' : 'bakai_payment_revoked_from_web', actor_type:'manager', metadata:{ operation_id:payment.operation_id, provider:payment.provider || 'bakai' } }).catch(error => console.error('Payment revocation audit event failed:', error.message));
       return reply(response, 200, { ok:true, payment:revoked });
     }
     if (payload.action === 'confirm_bakai_payment_manually') {
@@ -1533,6 +1572,10 @@ export default async function handler(request, response) {
       if (!order) return reply(response, 404, { error:'Заявка не найдена.' });
       const payment = await database.getOrderPayment(order.id).catch(() => null);
       if (!payment || payment.status !== 'awaiting_payment') return reply(response, 409, { error:'Для этой заявки нет активного QR-счёта, ожидающего оплаты.' });
+      if (payment.provider === 'backup_qr') {
+        const receipt = (await database.listOrderEvents(order.id)).find(event => event.event_type === 'customer_submitted_backup_payment_receipt_from_cabinet' && String(paymentPayloadObject(event.metadata).payment_id || '') === String(payment.id));
+        if (!receipt) return reply(response, 409, { error:'Сначала дождитесь чека от клиента по резервному QR. Подтверждать оплату без чека нельзя.' });
+      }
       const reference = String(payload.reference || '').trim().slice(0, 200);
       if (reference.length < 3) return reply(response, 400, { error:'Укажите номер банковской операции или понятную служебную пометку.' });
       const now = new Date().toISOString();
@@ -1565,13 +1608,13 @@ export default async function handler(request, response) {
         const paidOrders = groupedOrders.length ? groupedOrders : [order];
         for (const item of paidOrders) {
           if (payment.purpose === 'reservation' && item.status === 'awaiting_payment') {
-            const reserved = await database.updateOrder(item.id, { status:'reserved', reservation_amount:Number(payment.amount || 0), reservation_paid_at:now, reservation_balance_due_at:`${item.rental_start_date}T00:00:00+06:00`, payment_channel:'bakai_manual_review', payment_receipt_received_at:now, payment_confirmed_at:now, hold_expires_at:null });
+            const reserved = await database.updateOrder(item.id, { status:'reserved', reservation_amount:Number(payment.amount || 0), reservation_paid_at:now, reservation_balance_due_at:`${item.rental_start_date}T00:00:00+06:00`, payment_channel:payment.provider === 'backup_qr' ? 'backup_qr_manual_review' : 'bakai_manual_review', payment_receipt_received_at:now, payment_confirmed_at:now, hold_expires_at:null });
             if (String(item.id) === String(order.id)) updatedOrder = reserved || item;
           } else if (payment.purpose !== 'reservation' && ['awaiting_payment','reserved'].includes(item.status)) {
-            const confirmed = await database.updateOrder(item.id, { status:'confirmed', payment_channel:'bakai_manual_review', payment_receipt_received_at:now, payment_confirmed_at:now, hold_expires_at:null });
+            const confirmed = await database.updateOrder(item.id, { status:'confirmed', payment_channel:payment.provider === 'backup_qr' ? 'backup_qr_manual_review' : 'bakai_manual_review', payment_receipt_received_at:now, payment_confirmed_at:now, hold_expires_at:null });
             if (String(item.id) === String(order.id)) updatedOrder = confirmed || item;
           }
-          await database.createEvent({ order_id:item.id, event_type:payment.purpose === 'reservation' ? 'bakai_reservation_manually_confirmed_from_web' : 'bakai_payment_manually_confirmed_from_web', actor_type:'manager', metadata:{ operation_id:payment.operation_id, reference, amount:payment.amount, purpose:payment.purpose || 'rental', order_group_id:groupId || null, order_ids:paidOrders.map(grouped => grouped.id) } }).catch(error => console.error('Manual Bakai payment audit event failed:', error.message));
+          await database.createEvent({ order_id:item.id, event_type:payment.provider === 'backup_qr' ? 'backup_qr_payment_manually_confirmed_from_web' : payment.purpose === 'reservation' ? 'bakai_reservation_manually_confirmed_from_web' : 'bakai_payment_manually_confirmed_from_web', actor_type:'manager', metadata:{ operation_id:payment.operation_id, reference, amount:payment.amount, purpose:payment.purpose || 'rental', provider:payment.provider || 'bakai', order_group_id:groupId || null, order_ids:paidOrders.map(grouped => grouped.id) } }).catch(error => console.error('Manual payment audit event failed:', error.message));
         }
       }
       await notifyCustomerPaymentConfirmed(config, database, updatedOrder, updatedPayment);

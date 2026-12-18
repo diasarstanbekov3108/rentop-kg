@@ -62,6 +62,12 @@ export function loadConfig(env = process.env) {
     mbankQrImageSource: env.MBANK_QR_IMAGE_URL || env.MBANK_QR_IMAGE_PATH || '',
     archaPointSupportContact: env.ARCHA_POINT_SUPPORT_CONTACT || '',
     publicAppUrl: env.PUBLIC_APP_URL || 'https://rentop.com.kg',
+    // A controlled fallback for an unavailable bank API. Rentop stores the
+    // exact amount separately and confirms the transfer only after review.
+    backupPayment: {
+      providerName: String(env.BACKUP_PAYMENT_PROVIDER_NAME || 'Резервный банковский QR Rentop').trim(),
+      qrImageUrl: String(env.BACKUP_PAYMENT_QR_IMAGE_URL || `${(env.PUBLIC_APP_URL || 'https://rentop.com.kg').replace(/\/$/, '')}/assets/rentop-backup-payment-qr.jpg`).trim()
+    },
     backendPublicUrl: env.BACKEND_PUBLIC_URL || '',
     otpProvider,
     nikitaSms: {

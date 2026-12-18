@@ -16,7 +16,7 @@ const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SHORT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const EXTENDABLE_STATUSES = new Set(['issued', 'in_use']);
 const RETURNABLE_STATUSES = new Set(['issued', 'in_use']);
-const DOCUMENT_TYPES = new Set(['identity', 'identity_front', 'identity_back', 'selfie', 'supporting', 'issue_video', 'return_video', 'benefit_proof', 'alternative_security_video', 'alternative_security_address', 'alternative_security_work', 'alternative_security_study']);
+const DOCUMENT_TYPES = new Set(['identity', 'identity_front', 'identity_back', 'selfie', 'supporting', 'issue_video', 'return_video', 'benefit_proof', 'payment_receipt', 'alternative_security_video', 'alternative_security_address', 'alternative_security_work', 'alternative_security_study']);
 const ALTERNATIVE_SECURITY_TYPES = new Set(['alternative_security_video', 'alternative_security_address', 'alternative_security_work', 'alternative_security_study']);
 const BENEFIT_TYPES = new Set(['student', 'pensioner', 'disability']);
 const DOCUMENT_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'application/pdf', 'video/mp4', 'video/quicktime']);
@@ -45,7 +45,7 @@ function discountForTerm(days, benefits = []) {
   return Math.min(40, tariff + benefit);
 }
 function orderRef(order) { return String(order.id || '').slice(0, 8).toUpperCase(); }
-function documentLabel(kind) { return ({ identity:'Паспорт или ID-карта', identity_front:'Паспорт или ID-карта — лицевая сторона', identity_back:'Паспорт или ID-карта — обратная сторона', selfie:'Селфи с документом', supporting:'Официальный подтверждающий документ', issue_video:'Видео до получения', return_video:'Видео возврата', benefit_proof:'Документ для социальной скидки', alternative_security_video:'Видеообращение арендатора', alternative_security_address:'Подтверждение адреса проживания', alternative_security_work:'Справка с места работы', alternative_security_study:'Справка с места учёбы' }[kind] || 'Документ'); }
+function documentLabel(kind) { return ({ identity:'Паспорт или ID-карта', identity_front:'Паспорт или ID-карта — лицевая сторона', identity_back:'Паспорт или ID-карта — обратная сторона', selfie:'Селфи с документом', supporting:'Официальный подтверждающий документ', issue_video:'Видео до получения', return_video:'Видео возврата', benefit_proof:'Документ для социальной скидки', payment_receipt:'Чек резервной оплаты', alternative_security_video:'Видеообращение арендатора', alternative_security_address:'Подтверждение адреса проживания', alternative_security_work:'Справка с места работы', alternative_security_study:'Справка с места учёбы' }[kind] || 'Документ'); }
 function printableMoment(value) { return new Intl.DateTimeFormat('ru-RU', { timeZone:'Asia/Bishkek', day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit' }).format(new Date(value)); }
 function jsonObject(value) {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value;
@@ -421,6 +421,10 @@ export default async function handler(request, response) {
         const byteSize = Number(payload.byteSize);
         const rawName = String(payload.fileName || '').slice(0, 180);
         if (ALTERNATIVE_SECURITY_TYPES.has(kind) && order.alternative_security_status !== 'requested') return json(response, 409, { error:'Загрузка дополнительной проверки сейчас недоступна.' });
+        if (kind === 'payment_receipt') {
+          const payment = await database.getOrderPayment(order.id).catch(() => null);
+          if (!payment || payment.provider !== 'backup_qr' || payment.status !== 'awaiting_payment' || !['awaiting_payment', 'payment_review'].includes(order.status)) return json(response, 409, { error:'Чек можно прикрепить только к активному резервному QR-счёту.' });
+        }
         if (!DOCUMENT_TYPES.has(kind) || !DOCUMENT_MIME_TYPES.has(contentType) || !Number.isInteger(byteSize) || byteSize < 1 || byteSize > MAX_DOCUMENT_BYTES) {
           return json(response, 400, { error:'Допустимы JPG, PNG, PDF, MP4 или MOV. Фото/документы — до 8 МБ, короткое видео — до 50 МБ.' });
         }
@@ -443,10 +447,14 @@ export default async function handler(request, response) {
         // already received a device must be able to add the return video even
         // if the rental was entered later from a signed paper contract.
         const returnEvidence = kind === 'return_video' && ['in_use','return_requested','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned'].includes(String(order.status || ''));
-        if (kind !== 'benefit_proof' && !returnEvidence && !order.offer_accepted_at) return json(response, 409, { error:'Перед отправкой документов ознакомьтесь и согласитесь с публичной офертой.' });
-        if (kind !== 'benefit_proof' && !returnEvidence && config.offerSmsConsentRequired && !order.offer_otp_verified_at) return json(response, 409, { error:'Подтвердите согласие с офертой одноразовым кодом.' });
+        if (kind !== 'benefit_proof' && kind !== 'payment_receipt' && !returnEvidence && !order.offer_accepted_at) return json(response, 409, { error:'Перед отправкой документов ознакомьтесь и согласитесь с публичной офертой.' });
+        if (kind !== 'benefit_proof' && kind !== 'payment_receipt' && !returnEvidence && config.offerSmsConsentRequired && !order.offer_otp_verified_at) return json(response, 409, { error:'Подтвердите согласие с офертой одноразовым кодом.' });
         if (!DOCUMENT_TYPES.has(kind) || !path.startsWith(`${order.id}/${kind}/`) || !DOCUMENT_MIME_TYPES.has(contentType) || !Number.isInteger(byteSize) || byteSize < 1 || byteSize > MAX_DOCUMENT_BYTES) {
           return json(response, 400, { error:'Не удалось зарегистрировать документ.' });
+        }
+        if (kind === 'payment_receipt') {
+          const payment = await database.getOrderPayment(order.id).catch(() => null);
+          if (!payment || payment.provider !== 'backup_qr' || payment.status !== 'awaiting_payment' || !['awaiting_payment', 'payment_review'].includes(order.status)) return json(response, 409, { error:'Резервный счёт уже закрыт или заменён. Не прикрепляйте чек к нему.' });
         }
         const benefitType = String(payload.benefitType || '');
         if (kind === 'benefit_proof' && !BENEFIT_TYPES.has(benefitType)) return json(response, 400, { error:'Выберите категорию социальной скидки.' });
@@ -455,6 +463,26 @@ export default async function handler(request, response) {
         // A connection can fail after the database accepted a file but before
         // the browser received the response. An exact retry is safe to accept.
         if (sameUpload) return json(response, 200, { ok:true, document:sameUpload, message:'Файл уже был безопасно сохранён в заявке.' });
+        // A reserve-payment receipt is evidence for the manager, not a
+        // customer identity document. Keep it in protected storage and in the
+        // order audit trail so this flow does not require a schema change to
+        // the documents table just to survive a payment-provider outage.
+        if (kind === 'payment_receipt') {
+          const payment = await database.getOrderPayment(order.id).catch(() => null);
+          if (!payment || payment.provider !== 'backup_qr' || payment.status !== 'awaiting_payment') return json(response, 409, { error:'Резервный счёт уже закрыт или заменён. Не прикрепляйте чек к нему.' });
+          const paymentPayload = jsonObject(payment.bank_payload);
+          const groupIds = Array.isArray(paymentPayload?.breakdown?.order_ids) ? paymentPayload.breakdown.order_ids : [order.id];
+          const groupedOrders = order.order_group_id ? await database.listOrdersByGroupId(order.order_group_id).catch(() => []) : [];
+          const affectedOrders = groupedOrders.length ? groupedOrders.filter(item => groupIds.some(id => String(id) === String(item.id))) : [order];
+          const receivedAt = new Date().toISOString();
+          const receipt = { id:`receipt-${payment.id}`, kind, storage_path:path, file_name:fileName, content_type:contentType, byte_size:byteSize, status:'pending_review', created_at:receivedAt };
+          await Promise.all((affectedOrders.length ? affectedOrders : [order]).map(async item => {
+            await database.updateOrder(item.id, { status:'payment_review', payment_receipt_received_at:receivedAt });
+            await database.createEvent({ order_id:item.id, event_type:'customer_submitted_backup_payment_receipt_from_cabinet', actor_type:'customer', metadata:{ payment_id:payment.id, payment_provider:'backup_qr', storage_path:path, file_name:fileName, content_type:contentType, byte_size:byteSize } });
+          }));
+          await notifyDocumentManager(order, receipt);
+          return json(response, 201, { ok:true, document:receipt, message:'Чек отправлен менеджеру. Мы сверим поступление в банке и сообщим о результате.' });
+        }
         const latestOfKind = orderDocuments.find(document => document.kind === kind);
         if (latestOfKind && latestOfKind.status !== 'rejected') return json(response, 409, { error:`В раздел «${documentLabel(kind)}» уже отправлен файл и он ждёт проверки. Это не запрет на одинаковые файлы в разных разделах: повторно загружать нельзя только тот же раздел. Для замены попросите исправление у менеджера.` });
         const document = await database.registerOrderDocument({ order_id:order.id, kind, storage_path:path, file_name:fileName, content_type:contentType, byte_size:byteSize });
@@ -480,7 +508,7 @@ export default async function handler(request, response) {
           }
         }
         await notifyDocumentManager(order, document);
-        return json(response, 201, { ok:true, document, benefit, message:kind === 'benefit_proof' ? 'Документ отправлен. После проверки льготная скидка появится в кабинете и будет применяться вместо меньшей тарифной скидки.' : undefined });
+        return json(response, 201, { ok:true, document, benefit, message:kind === 'payment_receipt' ? 'Чек отправлен менеджеру. Мы сверим поступление в банке и сообщим о результате.' : kind === 'benefit_proof' ? 'Документ отправлен. После проверки льготная скидка появится в кабинете и будет применяться вместо меньшей тарифной скидки.' : undefined });
       }
       const laptop = await database.getLaptop(order.laptop_id);
       const notifyManager = async (text) => {

@@ -19,10 +19,12 @@ const cabinetHero = document.getElementById('cabinet-hero');
 const documentViewer = document.getElementById('cabinet-document-viewer');
 const documentViewerContent = document.getElementById('cabinet-document-viewer-content');
 const paymentDialog = document.getElementById('cabinet-payment-dialog');
+const paymentDialogTitle = document.getElementById('cabinet-payment-dialog-title');
 const paymentDialogQr = document.getElementById('cabinet-payment-dialog-qr');
 const paymentDialogAmount = document.getElementById('cabinet-payment-dialog-amount');
 const paymentDialogExpiry = document.getElementById('cabinet-payment-dialog-expiry');
 const paymentDialogDownload = document.getElementById('cabinet-payment-dialog-download');
+const paymentDialogHelp = document.getElementById('cabinet-payment-dialog-help');
 const cabinetTopik = document.getElementById('cabinet-topik');
 const cabinetTopikToggle = document.getElementById('cabinet-topik-toggle');
 const cabinetTopikClose = document.getElementById('cabinet-topik-close');
@@ -303,6 +305,11 @@ function openPaymentDialog(payment) {
   if (!image) return;
   const expires = dateTime(payment.expires_at, { day:'numeric', month:'long', hour:'2-digit', minute:'2-digit' });
   paymentDialogQr.src = image;
+  const isBackup = payment.provider === 'backup_qr';
+  if (paymentDialogTitle) paymentDialogTitle.textContent = isBackup ? 'Резервная оплата' : 'Оплата аренды';
+  if (paymentDialogHelp) paymentDialogHelp.textContent = isBackup
+    ? 'Введите в банковском приложении точную сумму, указанную выше. После перевода вернитесь в заявку и прикрепите чек. Rentop подтвердит оплату только после сверки поступления.'
+    : 'На другом устройстве: откройте банковское приложение → «Оплата по QR» → отсканируйте код. На этом устройстве сохраните QR как картинку и выберите её в приложении банка. На iPhone в меню выберите «Сохранить изображение», на Android — «Галерея» или «Сохранить изображение». Сумму вручную переводить не нужно.';
   paymentDialogAmount.textContent = `${Number(payment.amount || 0).toLocaleString('ru-RU')} сом`;
   paymentDialogExpiry.textContent = `Счёт действует до ${expires}`;
   if (paymentDialogDownload) paymentDialogDownload.textContent = supportsQrImageShare() ? 'Сохранить в Фото / Галерею' : 'Скачать QR как изображение';
@@ -585,6 +592,8 @@ function paymentPanel(order) {
   const isExtension = Boolean(order.extensionPayment);
   const payment = order.extensionPayment || order.payment;
   const isReservationPayment = !isExtension && payment?.purpose === 'reservation';
+  const isBackupPayment = payment?.provider === 'backup_qr';
+  const backupReceipt = (order.documents || []).find(document => document.kind === 'payment_receipt' && document.status !== 'rejected');
   const documentsApproved = documentMode(order).mode === 'approved';
   const documentNotice = !isExtension && documentsApproved ? `<div class="cabinet-payment-docs-success"><strong>✓ Документы проверены</strong><span>Можно переходить к оплате, как только появится защищённый QR-счёт.</span></div>` : '';
   if (!isExtension && order.status === 'reserved' && order.reservationPayment?.status === 'paid') {
@@ -611,13 +620,14 @@ function paymentPanel(order) {
   const groupTitle = Array.isArray(order.group_items) && order.group_items.length > 1 ? `Заказ из ${order.group_items.length} ноутбуков` : `Ноутбук: ${escape(order.laptop_title || '—')}`;
   return `<details class="cabinet-payment success cabinet-receipt" open><summary><div><strong>✓ ${isExtension ? 'Продление оплачено' : 'Оплата подтверждена'}</strong><span>${amount} сом · банк подтвердил платёж</span></div><small>Свернуть</small></summary><div class="cabinet-receipt-body"><p>${isExtension ? `Новый срок аренды: до ${date(order.rental_end_date)}.` : 'Мы готовим выбранный способ выдачи и сообщим о готовности.'}</p><div class="cabinet-receipt-details"><b>Квитанция Rentop</b><span>Заказчик: ${escape(order.customer_name || 'Клиент Rentop')}</span><span>Заявка: ${escape(order.reference || String(order.id || '').slice(0, 8).toUpperCase())}</span><span>${groupTitle}</span><span>Период: ${escape(date(order.rental_start_date))} — ${escape(date(order.rental_end_date))}</span>${deliveryLines}${paymentReceiptRows(payment, isExtension, order)}${paymentReceiptTotalRows(payment, isExtension)}${discount.promo ? `<span>Промокод: ${escape(discount.promo.code)} · −${Number(discount.promo.discount_percent || 0)}%</span>` : ''}<span>Общая скидка по тарифу: −${Number(order.discount_percent || 0)}%</span><span>Платёж: ${escape(reference)}</span><span>Подтверждён: ${escape(dateTime(paidAt, { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' }))}</span></div><button class="cabinet-action secondary" type="button" data-print-receipt="${escape(order.id)}">Скачать квитанцию PDF</button><small class="cabinet-receipt-note">Данные заказчика указаны по этой заявке.</small></div></details>`;
   }
+  if (isBackupPayment && order.status === 'payment_review') return `<section class="cabinet-payment waiting is-backup"><div><strong>Чек резервной оплаты на проверке</strong><span>${Number(payment.amount || 0).toLocaleString('ru-RU')} сом</span></div><p>Чек получен. Менеджер сверяет поступление в банке. Не переводите сумму повторно — следующий статус появится здесь.</p></section>`;
   if (!isExtension && order.status !== 'awaiting_payment') return '';
   if (!payment) return `<div class="cabinet-payment waiting"><strong>Готовим способ оплаты</strong><p>Менеджер формирует защищённый QR-счёт. Обновите страницу через несколько минут — платить по реквизитам в переписке не нужно.</p>${documentNotice}</div>`;
   if (['revoked', 'expired', 'failed'].includes(payment.status)) return `<div class="cabinet-payment waiting"><strong>Счёт обновляется</strong><p>Предыдущий QR больше не используйте. Менеджер подготовит новый защищённый счёт, если оплата ещё нужна.</p>${documentNotice}</div>`;
   const rawImage = String(payment.qr_image || payment.qr_image_with_frame || '');
   const image = rawImage && !rawImage.startsWith('data:') && !rawImage.startsWith('http') ? `data:image/png;base64,${rawImage}` : rawImage;
   const expires = dateTime(payment.expires_at, { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' });
-  return `<section class="cabinet-payment"><div><strong>${isExtension ? 'Оплата продления' : isReservationPayment ? 'Предоплата для брони' : 'Оплата аренды и залога'}</strong><span>${Number(payment.amount || 0).toLocaleString('ru-RU')} сом · до ${escape(expires)}</span></div><p>${isReservationPayment ? 'После подтверждения этой предоплаты ноутбук будет закреплён за вами на выбранные даты. Остаток аренды и возвратный залог оплачиваются отдельным QR только перед выдачей.' : image ? 'Откройте QR, чтобы отсканировать его банковским приложением на другом устройстве или скачать картинку и загрузить её в приложение банка.' : 'QR-код ещё не сформирован. Попросите менеджера перевыпустить счёт.'} Не переводите сумму вручную на другие реквизиты.</p>${documentNotice}${image ? `<button class="cabinet-action cabinet-payment-open" type="button" data-open-payment="${escape(order.id)}">${isReservationPayment ? 'Открыть QR предоплаты' : 'Открыть QR для оплаты'}</button>` : ''}</section>`;
+  return `<section class="cabinet-payment ${isBackupPayment ? 'is-backup' : ''}"><div><strong>${isBackupPayment ? 'Резервный QR · оплата с ручной проверкой' : isExtension ? 'Оплата продления' : isReservationPayment ? 'Предоплата для брони' : 'Оплата аренды и залога'}</strong><span>${Number(payment.amount || 0).toLocaleString('ru-RU')} сом · до ${escape(expires)}</span></div><p>${isBackupPayment ? 'Отсканируйте QR в банковском приложении и введите точно указанную сумму. После перевода прикрепите чек: менеджер подтвердит поступление вручную.' : isReservationPayment ? 'После подтверждения этой предоплаты ноутбук будет закреплён за вами на выбранные даты. Остаток аренды и возвратный залог оплачиваются отдельным QR только перед выдачей.' : image ? 'Откройте QR, чтобы отсканировать его банковским приложением на другом устройстве или скачать картинку и загрузить её в приложение банка.' : 'QR-код ещё не сформирован. Попросите менеджера перевыпустить счёт.'}${isBackupPayment ? '' : ' Не переводите сумму вручную на другие реквизиты.'}</p>${documentNotice}${image ? `<button class="cabinet-action cabinet-payment-open" type="button" data-open-payment="${escape(order.id)}">Открыть QR для оплаты</button>` : ''}${isBackupPayment ? (backupReceipt ? '<p class="cabinet-payment-receipt-ready">✓ Чек уже прикреплён — ждём сверку.</p>' : `<button class="cabinet-action secondary" type="button" data-panel="payment-receipt" data-order="${escape(order.id)}">Я оплатил(а) — прикрепить чек</button>`) : ''}</section>`;
 }
 function openReceiptPrintWindow(order) {
   if (!order) return;
@@ -995,6 +1005,11 @@ function panelMarkup(kind, orderId, documentState = {}) {
       : '<p class="cabinet-form-hint">Перед отправкой менеджер должен подтвердить согласие с договором-офертой в этой заявке.</p>';
     return `<form class="cabinet-inline-form cabinet-documents-form" novalidate data-document-upload="true" data-alternative-security-upload="true" data-required-kinds="${requirements.join(',')}" data-order="${orderId}"><label>Проверка без денежного залога</label><p>${escape(order.alternative_security_note || 'Менеджер запросил дополнительное подтверждение по этой заявке.')} Отправьте материалы ${escape(expires)}.</p>${offerState}<section class="cabinet-safety-notice"><strong>Видеообращение: что сказать</strong><p>Снимите одно непрерывное видео, где видно ваше лицо. Назовите: «Я, <b>ФИО</b>, арендую у Rentop ноутбук <b>${escape(order.laptop_title || 'по этой заявке')}</b> на даты <b>${escape(date(order.rental_start_date))} — ${escape(date(order.rental_end_date))}</b>. Обязуюсь бережно пользоваться техникой и вернуть её в согласованный срок. С условиями договора-оферты ознакомлен(а) и согласен(на)».</p><p>Также назовите город использования. Не называйте номер паспорта, PIN-коды или данные банковских карт.</p><p>Контакт близкого родственника нужен только для экстренной связи. Он не становится поручителем и не отвечает по вашему договору.</p></section><label>Город использования ноутбука <span>обязательно</span></label><input name="operationCity" required maxlength="120" value="${escape(order.operation_city || '')}" placeholder="Например: Бишкек или Кара-Балта"><label>ФИО близкого родственника <span>для экстренной связи</span></label><input name="emergencyContactName" required maxlength="160" placeholder="Фамилия Имя Отчество"><label>Кем приходится</label><select name="emergencyContactRelationship" required><option value="">Выберите</option><option value="mother">Мать</option><option value="father">Отец</option><option value="spouse">Супруг / супруга</option><option value="sibling">Брат / сестра</option><option value="relative">Другой близкий родственник</option></select><label>Телефон родственника</label><div class="cabinet-phone-combo"><select name="emergencyContactCountryCode" aria-label="Код страны"><option value="+996" selected>+996 · Кыргызстан</option><option value="+7">+7 · Казахстан / Россия</option><option value="+998">+998 · Узбекистан</option><option value="+992">+992 · Таджикистан</option><option value="+971">+971 · ОАЭ</option><option value="manual">Другой код</option></select><input name="emergencyContactPhone" required inputmode="tel" maxlength="20" placeholder="555 123 456 или полный +код"></div><p class="cabinet-form-hint">Код +996 выбран по умолчанию. Для иностранного номера выберите код страны или «Другой код» и введите полный номер. Указывайте контакт только с его разрешения.</p>${fields}<label class="cabinet-document-consent"><input name="emergencyContactConsent" type="checkbox" required><span>Подтверждаю, что родственник согласен на передачу его контакта Rentop только для экстренной связи по этой заявке.</span></label><div class="cabinet-inline-row"><button class="cabinet-action" type="submit">Отправить на проверку</button><button class="cabinet-cancel-panel" type="button">Отмена</button></div></form>`;
   }
+  if (kind === 'payment-receipt') {
+    const payment = order.extensionPayment || order.payment;
+    if (payment?.provider !== 'backup_qr' || payment.status !== 'awaiting_payment') return `<div class="cabinet-document-wait"><strong>Чек сейчас не требуется</strong><p>Откройте заявку ещё раз: возможно, счёт уже проверяется или был заменён менеджером.</p></div>`;
+    return `<form class="cabinet-inline-form cabinet-evidence-form" novalidate data-document-upload="true" data-payment-receipt-upload="true" data-required-kinds="payment_receipt" data-order="${escape(orderId)}"><label>Прикрепите чек оплаты</label><p>Сумма для проверки: <strong>${Number(payment.amount || 0).toLocaleString('ru-RU')} сом</strong>. Подойдёт скриншот, фото или PDF из банковского приложения. Не указывайте PIN, пароль или данные карты.</p>${fileControl('payment_receipt')}<div class="cabinet-inline-row"><button class="cabinet-action" type="submit">Отправить чек на проверку</button><button class="cabinet-cancel-panel" type="button">Отмена</button></div></form>`;
+  }
   if (kind === 'issue-video' || kind === 'return-video') {
     const documentKind = kind === 'issue-video' ? 'issue_video' : 'return_video';
     const title = kind === 'issue-video' ? 'Видео до получения' : 'Видео возврата';
@@ -1013,7 +1028,7 @@ function panelMarkup(kind, orderId, documentState = {}) {
   return `<form class="cabinet-inline-form cabinet-support-form" data-request="support_request" data-order="${orderId}"><strong>Поддержка Rentop</strong><p>${paymentAccepted ? 'Оплата уже принята: отмена больше не освобождает заявку автоматически. Для возврата или заморозки оставьте обращение — менеджер согласует решение.' : 'Выберите понятную тему — обращение сразу появится в рабочей панели менеджера и придёт в Telegram.'}</p><label>Что нужно уточнить?</label><select name="kind">${topics}${cancellation}<option value="rentop">Другой вопрос к Rentop</option>${paymentAccepted ? '' : '<option value="rental_issue">Проблема с ноутбуком или комплектностью</option>'}</select><label>Комментарий</label><textarea name="message" minlength="3" maxlength="1000" placeholder="Например: прошу доставить после 20:00 или изменить адрес"></textarea><div class="cabinet-inline-row"><button class="cabinet-action" type="submit">Отправить обращение</button><button class="cabinet-cancel-panel" type="button">Отмена</button></div></form>`;
 }
 function fileControl(kind) {
-  const [title, hint] = ({ identity_front:['Паспорт или ID-карта — лицевая сторона', 'обязательно'], identity_back:['Паспорт или ID-карта — обратная сторона', 'обязательно'], selfie:['Селфи с документом', 'обязательно: откроется фронтальная камера'], supporting:['Официальное подтверждение', 'обязательно: выберите тип документа ниже'], benefit_proof:['Подтверждающий документ', 'студенческий билет, справка или удостоверение'], alternative_security_address:['Подтверждение адреса', 'справка о проживании или официальный документ'], alternative_security_work:['Справка с места работы', 'если её запросил менеджер'], alternative_security_study:['Справка с места учёбы', 'если её запросил менеджер'] }[kind] || ['Документ', '']);
+  const [title, hint] = ({ identity_front:['Паспорт или ID-карта — лицевая сторона', 'обязательно'], identity_back:['Паспорт или ID-карта — обратная сторона', 'обязательно'], selfie:['Селфи с документом', 'обязательно: откроется фронтальная камера'], supporting:['Официальное подтверждение', 'обязательно: выберите тип документа ниже'], benefit_proof:['Подтверждающий документ', 'студенческий билет, справка или удостоверение'], payment_receipt:['Чек оплаты', 'фото, скриншот или PDF из банковского приложения'], alternative_security_address:['Подтверждение адреса', 'справка о проживании или официальный документ'], alternative_security_work:['Справка с места работы', 'если её запросил менеджер'], alternative_security_study:['Справка с места учёбы', 'если её запросил менеджер'] }[kind] || ['Документ', '']);
   const typeChoice = kind === 'supporting' ? `<select name="supportingType" class="cabinet-document-type"><option value="">Выберите документ</option><option value="Справка с места жительства">Справка с места жительства</option><option value="Справка с места работы">Справка с места работы</option><option value="Справка с места учёбы">Справка с места учёбы</option><option value="Тундук">Документ / скрин из Тундук</option><option value="Иной официальный документ">Иной официальный документ</option></select>` : '';
   const selfie = kind === 'selfie';
   return `<div class="cabinet-file-control"><label for="document-${kind}">${title} <span>${hint}</span></label>${typeChoice}<input class="cabinet-native-file-input" id="document-${kind}" name="${kind}" type="file" accept="${selfie ? 'image/jpeg,image/png' : 'image/jpeg,image/png,application/pdf'}" ${selfie ? 'capture="user"' : ''}><div><label class="cabinet-file-choose" for="document-${kind}">${selfie ? 'Снять селфи камерой' : 'Выбрать из галереи / файлов'}</label><button class="cabinet-file-preview" type="button" data-file-preview="${kind}" disabled>Файл не выбран</button><button class="cabinet-file-remove" type="button" data-file-remove="${kind}" hidden>Удалить</button></div></div>`;
@@ -1781,9 +1796,10 @@ document.addEventListener('submit', async event => {
     event.preventDefault();
     const button = documentForm.querySelector('[type="submit"]');
     const requiredKinds = String(documentForm.dataset.requiredKinds || '').split(',').filter(Boolean);
-    const files = ['identity_front', 'identity_back', 'selfie', 'supporting', 'benefit_proof', 'issue_video', 'return_video', 'alternative_security_video', 'alternative_security_address', 'alternative_security_work', 'alternative_security_study'].map(kind => ({ kind, file:documentForm.elements[kind]?.files?.[0] })).filter(item => item.file);
+    const files = ['identity_front', 'identity_back', 'selfie', 'supporting', 'benefit_proof', 'payment_receipt', 'issue_video', 'return_video', 'alternative_security_video', 'alternative_security_address', 'alternative_security_work', 'alternative_security_study'].map(kind => ({ kind, file:documentForm.elements[kind]?.files?.[0] })).filter(item => item.file);
     const isReplacement = documentForm.dataset.documentReplacement === '1';
     const isEvidence = documentForm.dataset.evidenceUpload === 'true';
+    const isPaymentReceipt = documentForm.dataset.paymentReceiptUpload === 'true';
     const isAlternativeSecurity = documentForm.dataset.alternativeSecurityUpload === 'true';
     const formError = (text, fieldNames = []) => {
       documentForm.querySelectorAll('[aria-invalid="true"]').forEach(field => { field.removeAttribute('aria-invalid'); field.classList.remove('is-invalid'); });
@@ -1796,12 +1812,12 @@ document.addEventListener('submit', async event => {
       if (field) { field.setAttribute('aria-invalid', 'true'); field.classList.add('is-invalid'); }
       output.scrollIntoView({ behavior:'auto', block:'nearest' });
     };
-    const titles = { identity_front:'лицевую сторону паспорта / ID', identity_back:'обратную сторону паспорта / ID', selfie:'селфи с документом', supporting:'официальное подтверждение', benefit_proof:'подтверждение льготы', issue_video:'видео получения', return_video:'видео возврата', ...ALTERNATIVE_SECURITY_LABELS };
+    const titles = { identity_front:'лицевую сторону паспорта / ID', identity_back:'обратную сторону паспорта / ID', selfie:'селфи с документом', supporting:'официальное подтверждение', benefit_proof:'подтверждение льготы', payment_receipt:'чек оплаты', issue_video:'видео получения', return_video:'видео возврата', ...ALTERNATIVE_SECURITY_LABELS };
     const missingKinds = requiredKinds.filter(kind => !files.some(item => item.kind === kind));
     if (missingKinds.length) return formError(`Выберите: ${missingKinds.map(kind => titles[kind] || kind).join(', ')}. Нажмите нужную кнопку ниже — покажем место загрузки.`, missingKinds);
-    if (!isEvidence && !isAlternativeSecurity && !documentForm.elements.documentConsent?.checked) return formError('Отметьте согласие на передачу документов Rentop.', 'documentConsent');
-    if (!isEvidence && !isReplacement && !isAlternativeSecurity && !documentForm.elements.offerConsent?.checked) return formError('Отметьте согласие с публичной офертой.', 'offerConsent');
-    if (!isEvidence && !isReplacement && !isAlternativeSecurity && offerSmsConsentRequired && documentForm.dataset.offerSmsVerified !== '1') return formError('Подтвердите оферту кодом из SMS — нажмите «Получить код согласия» и введите 6 цифр.', 'offerSms');
+    if (!isEvidence && !isPaymentReceipt && !isAlternativeSecurity && !documentForm.elements.documentConsent?.checked) return formError('Отметьте согласие на передачу документов Rentop.', 'documentConsent');
+    if (!isEvidence && !isPaymentReceipt && !isReplacement && !isAlternativeSecurity && !documentForm.elements.offerConsent?.checked) return formError('Отметьте согласие с публичной офертой.', 'offerConsent');
+    if (!isEvidence && !isPaymentReceipt && !isReplacement && !isAlternativeSecurity && offerSmsConsentRequired && documentForm.dataset.offerSmsVerified !== '1') return formError('Подтвердите оферту кодом из SMS — нажмите «Получить код согласия» и введите 6 цифр.', 'offerSms');
     const supporting = files.find(item => item.kind === 'supporting');
     if (supporting && !documentForm.elements.supportingType?.value) return formError('Выберите тип официального подтверждающего документа.', 'supportingType');
     const benefitProof = files.find(item => item.kind === 'benefit_proof');
@@ -1892,7 +1908,7 @@ document.addEventListener('submit', async event => {
       // Two parallel files shorten a five-document mobile upload without a
       // burst of five signed-storage operations at once.
       for (let index = 0; index < files.length; index += 2) await Promise.all(files.slice(index, index + 2).map(uploadOne));
-      const successText = documentForm.dataset.requiredKinds === 'benefit_proof' ? 'Льготный документ отправлен. Ожидайте проверки менеджером.' : isAlternativeSecurity ? 'Дополнительная проверка отправлена. Менеджер примет решение по залогу.' : isEvidence ? 'Видео загружено. Выполните следующий шаг в заявке.' : 'Документы отправлены. Заявка передана менеджеру на проверку.';
+      const successText = documentForm.dataset.requiredKinds === 'benefit_proof' ? 'Льготный документ отправлен. Ожидайте проверки менеджером.' : isPaymentReceipt ? 'Чек отправлен. Менеджер сверит поступление в банке.' : isAlternativeSecurity ? 'Дополнительная проверка отправлена. Менеджер примет решение по залогу.' : isEvidence ? 'Видео загружено. Выполните следующий шаг в заявке.' : 'Документы отправлены. Заявка передана менеджеру на проверку.';
       const order = cabinetOrders.find(item => String(item.id) === String(documentForm.dataset.order));
       if (order && isEvidence) {
         // The upload is already registered safely. Mirror it locally before
@@ -1900,7 +1916,11 @@ document.addEventListener('submit', async event => {
         // clear even on a slow mobile connection.
         order.documents = [...(order.documents || []).filter(document => document.kind !== files[0]?.kind), ...files.map(({ kind, file }) => ({ kind, file_name:file.name, status:'pending_review' }))];
       }
-      if (order && !isEvidence && !isReplacement && !isAlternativeSecurity) {
+      if (order && isPaymentReceipt) {
+        order.status = 'payment_review';
+        order.documents = [...(order.documents || []).filter(document => document.kind !== 'payment_receipt'), ...files.map(({ kind, file }) => ({ kind, file_name:file.name, status:'pending_review' }))];
+      }
+      if (order && !isEvidence && !isPaymentReceipt && !isReplacement && !isAlternativeSecurity) {
         order.status = 'pending_review';
         order.documents = [...(order.documents || []), ...files.map(({ kind, file }) => ({ kind, file_name:file.name, status:'pending_review' }))];
       }
@@ -1908,7 +1928,7 @@ document.addEventListener('submit', async event => {
       // final file is safely registered. Refresh in the background instead.
       showRentals(cabinetOrders, order?.customer_phone || '', customerProfile, supportWhatsappUrl, offerSmsConsentRequired, customerPromos, customerBenefits);
       message(successText, 'success');
-      if (!isEvidence && !isReplacement) {
+      if (!isEvidence && !isPaymentReceipt && !isReplacement) {
         // Documents are safely registered. Take the customer to the updated
         // application summary instead of leaving them below a now-closed form.
         window.requestAnimationFrame(() => document.getElementById('cabinet-order-workspace')?.scrollIntoView({ behavior:'smooth', block:'start' }));
@@ -1919,7 +1939,7 @@ document.addEventListener('submit', async event => {
     } catch (error) {
       const output = documentForm.querySelector('.cabinet-form-error') || document.createElement('p');
       output.className = 'cabinet-form-error'; output.textContent = error.message; documentForm.append(output);
-      button.disabled = false; button.textContent = isEvidence ? 'Отправить видео' : 'Загрузить документы';
+      button.disabled = false; button.textContent = isPaymentReceipt ? 'Отправить чек на проверку' : isEvidence ? 'Отправить видео' : 'Загрузить документы';
     }
     return;
   }
