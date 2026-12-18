@@ -1124,6 +1124,32 @@ export default async function handler(request, response) {
       await database.createEvent({ order_id:order.id, event_type:'manager_marked_delivery_dispatched_from_web', actor_type:'manager', metadata:{ delivery_address:order.delivery_address, preferred_time:order.delivery_preferred_time, dispatch_mode:dispatchMode } });
       return reply(response, 200, { ok:true, order:updated, message:dispatchMode === 'third_party_courier' ? 'Передача стороннему курьеру отмечена. Клиент увидит статус «Ноутбук в пути» и подтвердит получение после передачи.' : 'Передача курьеру Rentop отмечена. Клиент увидит статус «Ноутбук в пути» и подтвердит получение после передачи.' });
     }
+    if (payload.action === 'correct_payment_accounting') {
+      if (!isChiefAdmin) return reply(response, 403, { error:'Исправлять учёт оплаты может только главный администратор.' });
+      const order = await database.getOrder(String(payload.orderId || ''));
+      if (!order) return reply(response, 404, { error:'Заявка не найдена.' });
+      const payment = await database.getOrderPayment(order.id).catch(() => null);
+      if (!payment || payment.status !== 'paid' || ['extension', 'reservation'].includes(String(payment.purpose || ''))) return reply(response, 409, { error:'Для этой заявки нет полной оплаченной суммы, которую можно исправить.' });
+      const rentalAmount = Number(payload.rentalAmount);
+      const depositAmount = Number(payload.depositAmount);
+      const deliveryFee = Number(payload.deliveryFee || 0);
+      const reference = String(payload.reference || '').trim().slice(0, 200);
+      const reason = String(payload.reason || '').trim().replace(/\s+/g, ' ').slice(0, 700);
+      const amount = rentalAmount + depositAmount + deliveryFee;
+      if (!Number.isFinite(rentalAmount) || rentalAmount < 0 || !Number.isFinite(depositAmount) || depositAmount < 0 || !Number.isFinite(deliveryFee) || deliveryFee < 0 || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) return reply(response, 400, { error:'Проверьте суммы аренды, залога и доставки.' });
+      if (reason.length < 10) return reply(response, 400, { error:'Укажите причину исправления — минимум 10 символов.' });
+      const currentPayload = paymentPayloadObject(payment.bank_payload);
+      const currentBreakdown = paymentBreakdown(payment);
+      const updatedPayment = await database.updateOrderPayment(payment.id, {
+        amount,
+        bank_transaction_id:reference || payment.bank_transaction_id || null,
+        bank_payload:{ ...currentPayload, breakdown:{ ...currentBreakdown, rental_amount:rentalAmount, deposit_amount:depositAmount, rental_and_deposit_amount:rentalAmount + depositAmount, delivery_fee:deliveryFee }, accounting_correction:{ corrected_at:new Date().toISOString(), corrected_by:session.phone, reason } }
+      });
+      const rentalDays = Math.max(1, Number(order.rental_days || 1));
+      const updatedOrder = await database.updateOrder(order.id, { total_amount:rentalAmount, deposit_amount:depositAmount, daily_rate:Number((rentalAmount / rentalDays).toFixed(2)) });
+      await database.createEvent({ order_id:order.id, event_type:'chief_admin_corrected_payment_accounting_from_web', actor_type:'chief_admin', metadata:{ payment_id:payment.id, previous_amount:Number(payment.amount || 0), corrected_amount:amount, previous_rental_amount:financeRentalAmount(payment, order), corrected_rental_amount:rentalAmount, previous_deposit_amount:financeDepositAmount(payment, order), corrected_deposit_amount:depositAmount, corrected_delivery_fee:deliveryFee, reason, manager_phone:session.phone } });
+      return reply(response, 200, { ok:true, payment:updatedPayment, order:updatedOrder, message:'Учёт оплаты исправлен. Финансовый отчёт и залог пересчитаны; банковский перевод повторно не выполнялся.' });
+    }
     if (payload.action === 'manager_start_rental_after_delivery') {
       const order = await database.getOrder(String(payload.orderId || ''));
       const reason = String(payload.reason || '').trim().replace(/\s+/g, ' ').slice(0, 700);
