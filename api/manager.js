@@ -938,12 +938,6 @@ export default async function handler(request, response) {
             // incomplete identity check from being bypassed by the last document.
             updatedOrder = order;
             await database.createEvent({ order_id:order.id, event_type:'documents_accepted_waiting_identity_registry_from_web', actor_type:'manager', metadata:{} }).catch(error => console.error('Manager order audit event failed:', error.message));
-            await sendCustomerSmsOnce({
-              config, database, order,
-              eventType:'customer_sms_documents_accepted',
-              text:`RENTOP.KG: документы по заявке ${String(order.id).slice(0, 8).toUpperCase()} приняты. Менеджер завершает сверку данных; QR-счёт появится в личном кабинете после проверки.`,
-              metadata:{ stage:'documents_accepted' }
-            });
           }
         }
       }
