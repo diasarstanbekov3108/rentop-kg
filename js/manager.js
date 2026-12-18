@@ -91,6 +91,7 @@ let openOrderDetails = new Set();
 let selectedOrderId = '';
 const paymentDrafts = new Map();
 const registryDrafts = new Map();
+const manualRentalStartDrafts = new Map();
 const replacementSelections = new Map();
 let replacementPickerState = { orderId:'', filter:'all', query:'', selectedId:'' };
 let financePeriod = 'month';
@@ -539,7 +540,8 @@ function deliveryControls(order) {
   if (order.status === 'awaiting_pickup' && order.locker_status === 'delivery_dispatched') {
     const courier = order.delivery_dispatch_mode === 'third_party_courier' ? 'Ноутбук передан сторонней курьерской службе.' : 'Ноутбук передан курьеру Rentop.';
     const issueVideoAccepted = order.documents.some(document => document.kind === 'issue_video' && document.status === 'accepted');
-    return `<section class="manager-request"><strong>Ноутбук в пути / выдан</strong><br>${courier}<br>Обычно клиент прикрепляет видео и сам подтверждает получение. Если ноутбук уже передан лично, а клиент забыл нажать кнопку, менеджер может начать аренду ниже — только после принятого видео выдачи.<div class="manager-manual-rental-start"><label>Фактическое время передачи <span>обязательно</span><input data-manager-rental-start-at type="datetime-local" required></label><label>Причина ручного запуска <span>обязательно</span><textarea data-manager-rental-start-reason maxlength="700" placeholder="Например: ноутбук передан лично, клиент загрузил видео, но не подтвердил получение."></textarea></label><button class="secondary" data-manager-start-rental="${order.id}" ${issueVideoAccepted ? '' : 'disabled'}>Начать аренду вручную</button><small>${issueVideoAccepted ? 'Время и причина сохранятся в журнале; клиент получит уведомление.' : 'Сначала откройте и примите видео выдачи клиента в разделе «Документы». '}</small></div></section>`;
+    const startDraft = manualRentalStartDrafts.get(String(order.id)) || {};
+    return `<section class="manager-request"><strong>Ноутбук в пути / выдан</strong><br>${courier}<br>Обычно клиент прикрепляет видео и сам подтверждает получение. Если ноутбук уже передан лично, а клиент забыл нажать кнопку, менеджер может начать аренду ниже — только после принятого видео выдачи.<div class="manager-manual-rental-start"><label>Фактическое время передачи <span>обязательно</span><input data-manager-rental-start-at type="datetime-local" required value="${escape(startDraft.startedAt || '')}"></label><label>Причина ручного запуска <span>обязательно</span><textarea data-manager-rental-start-reason maxlength="700" placeholder="Например: ноутбук передан лично, клиент загрузил видео, но не подтвердил получение.">${escape(startDraft.reason || '')}</textarea></label><button class="secondary" data-manager-start-rental="${order.id}" ${issueVideoAccepted ? '' : 'disabled'}>Начать аренду вручную</button>${!issueVideoAccepted && isChiefAdmin ? `<button class="danger" data-chief-start-rental-no-video="${order.id}">Запустить без видео выдачи</button>` : ''}<small>${issueVideoAccepted ? 'Время и причина сохранятся в журнале; клиент получит уведомление.' : isChiefAdmin ? 'Обычный запуск доступен после принятого видео. Аварийный запуск без видео требует подробной причины и останется в журнале.' : 'Сначала откройте и примите видео выдачи клиента в разделе «Документы».'}</small></div></section>`;
   }
   return '';
 }
@@ -1212,15 +1214,26 @@ function rememberRegistryDraft(target) {
     returnLockerAddress:card.querySelector('[data-registry-return-locker]')?.value || ''
   });
 }
+function rememberManualRentalStartDraft(target) {
+  const card = target?.closest('.manager-order');
+  const orderId = String(card?.dataset.managerOrder || '');
+  if (!orderId) return;
+  manualRentalStartDrafts.set(orderId, {
+    startedAt:card.querySelector('[data-manager-rental-start-at]')?.value || '',
+    reason:card.querySelector('[data-manager-rental-start-reason]')?.value || ''
+  });
+}
 ordersEl?.addEventListener('input', event => {
   const field = event.target.closest('[data-payment-rental], [data-payment-deposit], [data-delivery-fee]');
   if (field) updatePaymentDraft(field.closest('[data-payment-draft]'));
   if (event.target.closest('[data-registry-residence], [data-registry-identity-number], [data-registry-identity-issuer], [data-registry-purpose], [data-registry-note], [data-registry-return]')) rememberRegistryDraft(event.target);
+  if (event.target.closest('[data-manager-rental-start-at], [data-manager-rental-start-reason]')) rememberManualRentalStartDraft(event.target);
 });
 ordersEl?.addEventListener('change', event => {
   const field = event.target.closest('[data-delivery-charge-mode]');
   if (field) updatePaymentDraft(field.closest('[data-payment-draft]'));
   if (event.target.closest('[data-registry-supporting-type], [data-registry-return-method], [data-registry-return-locker]')) rememberRegistryDraft(event.target);
+  if (event.target.closest('[data-manager-rental-start-at], [data-manager-rental-start-reason]')) rememberManualRentalStartDraft(event.target);
 });
 ordersEl.addEventListener('click', async event => {
   const closeOrder = event.target.closest('[data-close-manager-order]');
@@ -1298,6 +1311,7 @@ ordersEl.addEventListener('click', async event => {
   const markLockerLoaded = event.target.closest('[data-mark-locker-loaded]');
   const markDeliveryDispatched = event.target.closest('[data-mark-delivery-dispatched]');
   const managerStartRental = event.target.closest('[data-manager-start-rental]');
+  const chiefStartRentalWithoutVideo = event.target.closest('[data-chief-start-rental-no-video]');
   const sendDeliveryMessage = event.target.closest('[data-send-delivery-message]');
   const archaSmsSent = event.target.closest('[data-archa-sms-sent]');
   const manualPickupCode = event.target.closest('[data-manual-pickup-code]');
@@ -1327,8 +1341,8 @@ ordersEl.addEventListener('click', async event => {
   const settleEarlyReturn = event.target.closest('[data-settle-early-return]');
   const archiveDraft = event.target.closest('[data-archive-draft]');
   const button = event.target.closest('[data-document], [data-order-action]');
-  if (!rejectAll && !createPayment && !createBackupPayment && !createReservationPayment && !createBalancePayment && !createExtensionPayment && !approveFreeExtension && !confirmReturnCollected && !confirmArchaLockerRetrieval && !completeArchaLockerReturn && !completeReturnWithoutVideo && !saveReturnHandoff && !confirmReplacementExchange && !rejectExtension && !revokePayment && !manualPayment && !correctPaymentAccounting && !prepareArcha && !recordArchaReservation && !markLockerLoaded && !markDeliveryDispatched && !managerStartRental && !sendDeliveryMessage && !archaSmsSent && !manualPickupCode && !manualReturnCode && !confirmCourierReturnDropoff && !prepareArchaReturn && !completeReturn && !adminClose && !recordBuyout && !cancelUnissuedOrder && !replacePrepaymentLaptop && !offerPrepaymentReplacement && !adminIncident && !adminResolveIncident && !adminOfferIncidentReplacement && !markTestOrder && !deleteTestOrder && !saveAsset && !saveRegistry && !correctManualTerm && !saveAgreedRentalPrice && !issuePromo && !resolveSupport && !replySupport && !offerAlternativeSecurity && !decideAlternativeSecurity && !settleEarlyReturn && !archiveDraft && !button) return;
-  const target = rejectAll || createPayment || createBackupPayment || createReservationPayment || createBalancePayment || createExtensionPayment || approveFreeExtension || confirmReturnCollected || confirmArchaLockerRetrieval || completeArchaLockerReturn || completeReturnWithoutVideo || saveReturnHandoff || confirmReplacementExchange || rejectExtension || revokePayment || manualPayment || correctPaymentAccounting || prepareArcha || recordArchaReservation || markLockerLoaded || markDeliveryDispatched || managerStartRental || sendDeliveryMessage || archaSmsSent || manualPickupCode || manualReturnCode || confirmCourierReturnDropoff || prepareArchaReturn || completeReturn || adminClose || recordBuyout || cancelUnissuedOrder || replacePrepaymentLaptop || offerPrepaymentReplacement || adminIncident || adminResolveIncident || adminOfferIncidentReplacement || markTestOrder || deleteTestOrder || saveAsset || saveRegistry || correctManualTerm || saveAgreedRentalPrice || issuePromo || resolveSupport || replySupport || offerAlternativeSecurity || decideAlternativeSecurity || settleEarlyReturn || archiveDraft || button;
+  if (!rejectAll && !createPayment && !createBackupPayment && !createReservationPayment && !createBalancePayment && !createExtensionPayment && !approveFreeExtension && !confirmReturnCollected && !confirmArchaLockerRetrieval && !completeArchaLockerReturn && !completeReturnWithoutVideo && !saveReturnHandoff && !confirmReplacementExchange && !rejectExtension && !revokePayment && !manualPayment && !correctPaymentAccounting && !prepareArcha && !recordArchaReservation && !markLockerLoaded && !markDeliveryDispatched && !managerStartRental && !chiefStartRentalWithoutVideo && !sendDeliveryMessage && !archaSmsSent && !manualPickupCode && !manualReturnCode && !confirmCourierReturnDropoff && !prepareArchaReturn && !completeReturn && !adminClose && !recordBuyout && !cancelUnissuedOrder && !replacePrepaymentLaptop && !offerPrepaymentReplacement && !adminIncident && !adminResolveIncident && !adminOfferIncidentReplacement && !markTestOrder && !deleteTestOrder && !saveAsset && !saveRegistry && !correctManualTerm && !saveAgreedRentalPrice && !issuePromo && !resolveSupport && !replySupport && !offerAlternativeSecurity && !decideAlternativeSecurity && !settleEarlyReturn && !archiveDraft && !button) return;
+  const target = rejectAll || createPayment || createBackupPayment || createReservationPayment || createBalancePayment || createExtensionPayment || approveFreeExtension || confirmReturnCollected || confirmArchaLockerRetrieval || completeArchaLockerReturn || completeReturnWithoutVideo || saveReturnHandoff || confirmReplacementExchange || rejectExtension || revokePayment || manualPayment || correctPaymentAccounting || prepareArcha || recordArchaReservation || markLockerLoaded || markDeliveryDispatched || managerStartRental || chiefStartRentalWithoutVideo || sendDeliveryMessage || archaSmsSent || manualPickupCode || manualReturnCode || confirmCourierReturnDropoff || prepareArchaReturn || completeReturn || adminClose || recordBuyout || cancelUnissuedOrder || replacePrepaymentLaptop || offerPrepaymentReplacement || adminIncident || adminResolveIncident || adminOfferIncidentReplacement || markTestOrder || deleteTestOrder || saveAsset || saveRegistry || correctManualTerm || saveAgreedRentalPrice || issuePromo || resolveSupport || replySupport || offerAlternativeSecurity || decideAlternativeSecurity || settleEarlyReturn || archiveDraft || button;
   if (target.disabled) return;
   const feedback = target.closest('.manager-order')?.querySelector('[data-order-feedback]');
   const showFeedback = (text, type = '') => { if (!feedback) return; feedback.textContent = text; feedback.className = `manager-order-feedback${type ? ` is-${type}` : ''}`; feedback.hidden = !text; };
@@ -1513,16 +1527,18 @@ ordersEl.addEventListener('click', async event => {
     if (!window.confirm('Подтвердите только после согласования времени и стоимости, когда ноутбук действительно вышел к клиенту. Срок аренды начнётся лишь после подтверждения клиента.')) return;
     payload = { action:'mark_delivery_dispatched', orderId:markDeliveryDispatched.dataset.markDeliveryDispatched, dispatchMode };
     successMessage = dispatchMode === 'third_party_courier' ? 'Передача стороннему курьеру отмечена. Клиент увидит статус «Ноутбук в пути».' : 'Передача курьеру Rentop отмечена. Клиент увидит статус «Ноутбук в пути».';
-  } else if (managerStartRental) {
-    const card = managerStartRental.closest('.manager-order');
+  } else if (managerStartRental || chiefStartRentalWithoutVideo) {
+    const startButton = managerStartRental || chiefStartRentalWithoutVideo;
+    const withoutVideo = Boolean(chiefStartRentalWithoutVideo);
+    const card = startButton.closest('.manager-order');
     const startValue = card?.querySelector('[data-manager-rental-start-at]')?.value || '';
     const reason = card?.querySelector('[data-manager-rental-start-reason]')?.value?.trim() || '';
     const startedAt = startValue ? new Date(startValue).toISOString() : '';
     if (!startedAt || Number.isNaN(Date.parse(startedAt))) { showFeedback('Укажите фактическое время передачи ноутбука.', 'error'); return; }
-    if (reason.length < 5) { showFeedback('Кратко укажите, почему аренда запускается менеджером.', 'error'); return; }
-    if (!window.confirm('Подтвердите: ноутбук действительно передан клиенту, видео выдачи принято, а указанное время верное. Аренда будет запущена без действия клиента.')) return;
-    payload = { action:'manager_start_rental_after_delivery', orderId:managerStartRental.dataset.managerStartRental, startedAt, reason };
-    successMessage = 'Аренда начата вручную; фактическое время и причина сохранены в журнале.';
+    if (reason.length < (withoutVideo ? 20 : 5)) { showFeedback(withoutVideo ? 'Для запуска без видео подробно укажите причину — минимум 20 символов.' : 'Кратко укажите, почему аренда запускается менеджером.', 'error'); return; }
+    if (!window.confirm(withoutVideo ? 'Подтвердите: ноутбук действительно передан клиенту, видео выдачи отсутствует, а указанное время верное. Исключение будет зафиксировано в журнале.' : 'Подтвердите: ноутбук действительно передан клиенту, видео выдачи принято, а указанное время верное. Аренда будет запущена без действия клиента.')) return;
+    payload = { action:withoutVideo ? 'chief_start_rental_without_issue_video' : 'manager_start_rental_after_delivery', orderId:startButton.dataset.managerStartRental || startButton.dataset.chiefStartRentalNoVideo, startedAt, reason };
+    successMessage = withoutVideo ? 'Аренда начата с зафиксированным исключением без видео выдачи.' : 'Аренда начата вручную; фактическое время и причина сохранены в журнале.';
   } else if (sendDeliveryMessage) {
     const card = sendDeliveryMessage.closest('.manager-order');
     const message = card?.querySelector('[data-delivery-client-message]')?.value?.trim() || '';
@@ -1706,7 +1722,7 @@ ordersEl.addEventListener('click', async event => {
     if (payload.action === 'set_agreed_rental_price') { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
     if (payload.action === 'resolve_support_case') { const order = orders.find(item => item.id === payload.orderId); if (order) order.supportCases = (order.supportCases || []).map(item => item.kind === payload.kind ? { ...item, status:'resolved' } : item); }
     if (payload.action === 'reply_support_case') { const order = orders.find(item => item.id === payload.orderId); if (order && result.supportCase) order.supportCases = (order.supportCases || []).map(item => item.kind === payload.kind ? { ...item, ...result.supportCase } : item); }
-    if (['prepare_archa_handoff','record_archa_reservation','mark_locker_loaded','mark_delivery_dispatched','manager_start_rental_after_delivery','send_manual_pickup_code','send_manual_return_code','confirm_archa_courier_return_dropoff'].includes(payload.action)) { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
+    if (['prepare_archa_handoff','record_archa_reservation','mark_locker_loaded','mark_delivery_dispatched','manager_start_rental_after_delivery','chief_start_rental_without_issue_video','send_manual_pickup_code','send_manual_return_code','confirm_archa_courier_return_dropoff'].includes(payload.action)) { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
     if (payload.action === 'prepare_archa_return_handoff') { const order = orders.find(item => item.id === payload.orderId); if (order) order.returnHandoffPrepared = true; }
     if (['prepare_archa_handoff','prepare_archa_return_handoff'].includes(payload.action) && result.message) {
       transientOrderMessages.set(payload.orderId, result.message);

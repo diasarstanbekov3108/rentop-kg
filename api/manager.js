@@ -1150,16 +1150,18 @@ export default async function handler(request, response) {
       await database.createEvent({ order_id:order.id, event_type:'chief_admin_corrected_payment_accounting_from_web', actor_type:'chief_admin', metadata:{ payment_id:payment.id, previous_amount:Number(payment.amount || 0), corrected_amount:amount, previous_rental_amount:financeRentalAmount(payment, order), corrected_rental_amount:rentalAmount, previous_deposit_amount:financeDepositAmount(payment, order), corrected_deposit_amount:depositAmount, corrected_delivery_fee:deliveryFee, reason, manager_phone:session.phone } });
       return reply(response, 200, { ok:true, payment:updatedPayment, order:updatedOrder, message:'Учёт оплаты исправлен. Финансовый отчёт и залог пересчитаны; банковский перевод повторно не выполнялся.' });
     }
-    if (payload.action === 'manager_start_rental_after_delivery') {
+    if (['manager_start_rental_after_delivery', 'chief_start_rental_without_issue_video'].includes(payload.action)) {
+      const withoutIssueVideo = payload.action === 'chief_start_rental_without_issue_video';
+      if (withoutIssueVideo && !isChiefAdmin) return reply(response, 403, { error:'Запуск без видео выдачи доступен только главному администратору.' });
       const order = await database.getOrder(String(payload.orderId || ''));
       const reason = String(payload.reason || '').trim().replace(/\s+/g, ' ').slice(0, 700);
       const startedAt = new Date(String(payload.startedAt || ''));
       if (!order || order.delivery_type !== 'delivery' || order.status !== 'awaiting_pickup' || String(order.locker_status || '') !== 'delivery_dispatched') return reply(response, 409, { error:'Ручной запуск доступен только для уже переданной курьерской доставки.' });
-      if (reason.length < 5) return reply(response, 400, { error:'Укажите понятную причину ручного запуска — минимум 5 символов.' });
+      if (reason.length < (withoutIssueVideo ? 20 : 5)) return reply(response, 400, { error:withoutIssueVideo ? 'Для запуска без видео подробно укажите причину — минимум 20 символов.' : 'Укажите понятную причину ручного запуска — минимум 5 символов.' });
       if (Number.isNaN(startedAt.getTime()) || startedAt.getTime() > Date.now() + 10 * 60_000 || startedAt.getTime() < Date.now() - 7 * 86_400_000) return reply(response, 400, { error:'Укажите фактическое время передачи: не позже чем на 10 минут вперёд и не старше 7 дней.' });
       const documents = await database.listOrderDocuments(order.id);
       const issueVideo = documents.find(document => document.kind === 'issue_video' && document.status === 'accepted');
-      if (!issueVideo) return reply(response, 409, { error:'Сначала откройте и примите видео выдачи клиента. Ручной запуск без этого доказательства недоступен.' });
+      if (!issueVideo && !withoutIssueVideo) return reply(response, 409, { error:'Сначала откройте и примите видео выдачи клиента. Ручной запуск без этого доказательства недоступен.' });
       const rentalStartedAt = startedAt.toISOString();
       const rentalEndsAt = new Date(startedAt.getTime() + Math.max(1, Number(order.rental_days) || 1) * 86_400_000).toISOString();
       // Reuse the terminal state already permitted by the database for a
@@ -1174,7 +1176,7 @@ export default async function handler(request, response) {
           smsSent = true;
         } catch (error) { console.error('Manager rental-start SMS failed:', error.message); }
       }
-      await database.createEvent({ order_id:order.id, event_type:'manager_started_rental_after_verified_delivery_from_web', actor_type:'manager', metadata:{ rental_started_at:rentalStartedAt, rental_ends_at:rentalEndsAt, reason, issue_video_document_id:issueVideo.id, manager_phone:session.phone, sms_sent:smsSent } });
+      await database.createEvent({ order_id:order.id, event_type:withoutIssueVideo ? 'chief_admin_started_rental_without_issue_video_from_web' : 'manager_started_rental_after_verified_delivery_from_web', actor_type:withoutIssueVideo ? 'chief_admin' : 'manager', metadata:{ rental_started_at:rentalStartedAt, rental_ends_at:rentalEndsAt, reason, issue_video_document_id:issueVideo?.id || null, without_issue_video:withoutIssueVideo, manager_phone:session.phone, sms_sent:smsSent } });
       return reply(response, 200, { ok:true, order:updated, message:smsSent ? 'Аренда начата, а клиенту отправлено SMS с точным сроком возврата.' : 'Аренда начата. SMS клиенту не отправлен, но точный срок уже виден в личном кабинете.' });
     }
     if (payload.action === 'mark_archa_access_sent' || payload.action === 'send_manual_pickup_code') {
