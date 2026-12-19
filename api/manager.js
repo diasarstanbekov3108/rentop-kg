@@ -1242,6 +1242,35 @@ export default async function handler(request, response) {
       await database.createEvent({ order_id:order.id, event_type:'manager_opened_manual_archa_return_from_web', actor_type:'manager', metadata:{ return_locker_address:order.return_locker_address, manager_phone:session.phone, sms_sent:smsSent } });
       return reply(response, 200, { ok:true, order:updated, message:smsSent ? 'Клиенту открыт возврат через ARCHA POINT и отправлено SMS: сначала он загрузит видео в личном кабинете.' : 'Клиенту открыт возврат через ARCHA POINT. Попросите его войти в личный кабинет и загрузить видео: SMS не отправился.' });
     }
+    if (payload.action === 'create_archa_return_qr_upload' || payload.action === 'register_archa_return_qr') {
+      const order = await database.getOrder(String(payload.orderId || ''));
+      if (!order || order.status !== 'awaiting_return_reservation' || order.return_method !== 'arca_locker') return reply(response, 409, { error:'QR возврата можно прикрепить только к активному возврату через ARCHA POINT.' });
+      const returnVideo = (await database.listOrderDocuments(order.id)).find(document => document.kind === 'return_video' && document.status !== 'rejected');
+      if (!returnVideo) return reply(response, 409, { error:'Сначала дождитесь видео возврата от клиента.' });
+      const contentType = String(payload.contentType || '').toLowerCase();
+      const byteSize = Number(payload.byteSize);
+      const allowedImageTypes = new Set(['image/jpeg', 'image/png']);
+      if (!allowedImageTypes.has(contentType) || !Number.isInteger(byteSize) || byteSize < 1 || byteSize > 8 * 1024 * 1024) return reply(response, 400, { error:'Прикрепите QR как JPG или PNG до 8 МБ.' });
+      if (payload.action === 'create_archa_return_qr_upload') {
+        const extension = contentType === 'image/png' ? 'png' : 'jpg';
+        const path = `${order.id}/archa_return_qr/${randomBytes(18).toString('hex')}.${extension}`;
+        const signed = await database.createSignedDocumentUpload(path);
+        const signedPath = signed?.url || signed?.signedURL || signed?.signedUrl;
+        if (!signedPath || !signed?.token) throw new Error('Не удалось подготовить защищённую загрузку QR-кода.');
+        return reply(response, 200, { ok:true, path, uploadUrl:signedPath.startsWith('http') ? signedPath : `${config.supabaseUrl}/storage/v1${signedPath}`, token:signed.token });
+      }
+      const path = String(payload.path || '');
+      const fileName = String(payload.fileName || 'archa-return-qr').replace(/[\\/\0]/g, '_').slice(0, 180);
+      if (!path.startsWith(`${order.id}/archa_return_qr/`)) return reply(response, 400, { error:'Некорректный путь QR-кода.' });
+      const existing = (await database.listOrderDocuments(order.id)).filter(document => document.kind === 'archa_return_qr');
+      await Promise.all(existing.map(async document => {
+        await database.deleteOrderDocument(document.id);
+        await database.deleteDocumentFile(document.storage_path).catch(() => {});
+      }));
+      const document = await database.registerOrderDocument({ order_id:order.id, kind:'archa_return_qr', storage_path:path, file_name:fileName, content_type:contentType, byte_size:byteSize, status:'accepted', reviewed_at:new Date().toISOString() });
+      await database.createEvent({ order_id:order.id, event_type:'manager_attached_archa_return_qr_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone, file_name:fileName } });
+      return reply(response, 201, { ok:true, document, message:'QR-код возврата прикреплён. После отправки кода он будет доступен клиенту в личном кабинете.' });
+    }
     if (payload.action === 'save_return_handoff') {
       const order = await database.getOrder(String(payload.orderId || ''));
       const maySaveLockerReturnAddress = order?.status === 'awaiting_return_reservation' && order.return_method === 'arca_locker';

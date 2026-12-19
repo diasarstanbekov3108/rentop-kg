@@ -166,7 +166,7 @@ const statusLabel = status => ({ draft:'Черновик — ждём докум
 // A draft remains visually new until a manager starts processing it. Time
 // must not silently make an unhandled customer request look less important.
 const isFreshOrder = order => order?.status === 'pending_review';
-const docLabel = kind => ({ identity:'Документ', identity_front:'Документ — лицевая сторона', identity_back:'Документ — обратная сторона', selfie:'Селфи', supporting:'Подтверждение', issue_video:'Видео до получения', return_video:'Видео возврата', benefit_proof:'Льготный документ', payment_receipt:'Чек резервной оплаты' }[kind] || 'Документ');
+const docLabel = kind => ({ identity:'Документ', identity_front:'Документ — лицевая сторона', identity_back:'Документ — обратная сторона', selfie:'Селфи', supporting:'Подтверждение', issue_video:'Видео до получения', return_video:'Видео возврата', archa_return_qr:'QR-код возврата ARCHA POINT', benefit_proof:'Льготный документ', payment_receipt:'Чек резервной оплаты' }[kind] || 'Документ');
 const benefitLabel = kind => ({ student:'Студент', pensioner:'Пенсионер', disability:'Инвалидность / ОВЗ' }[kind] || kind);
 const archaLocations = ['Bishkek Park — Киевская улица, 148, этаж B2','Гипермаркет «Азия» — ул. Максима Горького, 1/2а','ТЦ DK — ул. Нуркамала Жетикашкаевой, 29','ТРЦ Tommi Mall — ул. Аалы Токомбаева, 17/2'];
 const deliveryLabel = order => order.delivery_type === 'arca_locker' ? 'ARCHA POINT 24/7' : order.delivery_type === 'delivery' ? 'Доставка курьером' : order.delivery_type === 'pickup' ? 'Архивный способ получения' : 'Уточняется';
@@ -496,9 +496,11 @@ function archaControls(order) {
     const ready = order.return_method !== 'arca_locker' || returnAddress.trim().length >= 8;
     const returnVideoUploaded = order.documents?.some(document => document.kind === 'return_video' && document.status !== 'rejected');
     if (!returnVideoUploaded) return `${addressFields}<div class="manager-request"><strong>Ждём обязательное видео возврата.</strong> Код постамата пока не создавайте и не отправляйте: клиент сначала должен снять и загрузить видео ноутбука и комплекта в личном кабинете.</div>`;
+    const returnQr = order.documents?.find(document => document.kind === 'archa_return_qr' && document.status !== 'rejected');
+    const qrUpload = `<div class="manager-payment-create manager-archa-return-qr"><label>QR-код возврата из ARCHA POINT <span>JPG или PNG, до 8 МБ</span><input data-archa-return-qr-file type="file" accept="image/jpeg,image/png"></label><button class="secondary" data-upload-archa-return-qr="${order.id}">${returnQr ? 'Заменить прикреплённый QR-код' : 'Прикрепить QR-код клиенту'}</button>${returnQr ? `<button class="manager-doc-view" type="button" data-document-view="${returnQr.id}" data-order="${escape(order.id)}" data-document-name="${escape(returnQr.file_name || 'QR-код возврата ARCHA POINT')}" data-document-type="${escape(returnQr.content_type || 'image/png')}">Открыть QR</button>` : ''}<small>QR увидит только клиент этой заявки после отправки кода возврата.</small></div>`;
     return `${addressFields}${ready ? (order.returnHandoffPrepared
       ? `<div class="manager-request">Памятка C2P подготовлена. Создайте отправление, возьмите <b>код открытия</b> в «Дополнительно» и только его отправьте клиенту. Штрихкод — служебный код, клиенту его не передавать.</div><div class="manager-actions"><button class="secondary" data-prepare-archa-return="${order.id}">Показать и скопировать памятку</button><button class="secondary" data-manual-return-code="${order.id}">${order.return_method === 'arca_courier' ? 'Отправить код назначенному курьеру' : 'Отправить код возврата клиенту'}</button></div>`
-      : `<div class="manager-actions"><button class="secondary" data-prepare-archa-return="${order.id}">Подготовить памятку C2P возврата</button></div>`) : '<p class="manager-action-note">Сначала сохраните адрес Rentop: без него C2P-возврат нельзя оформить корректно.</p>'}`;
+      : `<div class="manager-actions"><button class="secondary" data-prepare-archa-return="${order.id}">Подготовить памятку C2P возврата</button></div>`) : '<p class="manager-action-note">Сначала сохраните адрес Rentop: без него C2P-возврат нельзя оформить корректно.</p>'}${qrUpload}`;
   }
   if (isArchaReturn && order.status === 'awaiting_return_dropoff') {
     const videoUploaded = order.documents?.some(document => document.kind === 'return_video' && document.status !== 'rejected');
@@ -1445,6 +1447,7 @@ ordersEl.addEventListener('click', async event => {
   const archaSmsSent = event.target.closest('[data-archa-sms-sent]');
   const manualPickupCode = event.target.closest('[data-manual-pickup-code]');
   const manualReturnCode = event.target.closest('[data-manual-return-code]');
+  const uploadArchaReturnQr = event.target.closest('[data-upload-archa-return-qr]');
   const startManualArchaReturn = event.target.closest('[data-start-manual-archa-return]');
   const confirmCourierReturnDropoff = event.target.closest('[data-confirm-courier-return-dropoff]');
   const prepareArchaReturn = event.target.closest('[data-prepare-archa-return]');
@@ -1471,6 +1474,34 @@ ordersEl.addEventListener('click', async event => {
   const settleEarlyReturn = event.target.closest('[data-settle-early-return]');
   const archiveDraft = event.target.closest('[data-archive-draft]');
   const button = event.target.closest('[data-document], [data-order-action]');
+  if (uploadArchaReturnQr) {
+    const card = uploadArchaReturnQr.closest('.manager-order');
+    const feedback = card?.querySelector('[data-order-feedback]');
+    const showQrFeedback = (text, type = '') => { if (!feedback) return; feedback.textContent = text; feedback.className = `manager-order-feedback${type ? ` is-${type}` : ''}`; feedback.hidden = !text; };
+    const file = card?.querySelector('[data-archa-return-qr-file]')?.files?.[0];
+    if (!file) { showQrFeedback('Сначала выберите сохранённый QR-код из ARCHA POINT.', 'error'); return; }
+    if (!['image/jpeg', 'image/png'].includes(file.type) || file.size > 8 * 1024 * 1024) { showQrFeedback('Прикрепите QR как JPG или PNG до 8 МБ.', 'error'); return; }
+    uploadArchaReturnQr.disabled = true;
+    const original = uploadArchaReturnQr.textContent;
+    uploadArchaReturnQr.textContent = 'Загружаем QR…';
+    try {
+      const orderId = uploadArchaReturnQr.dataset.uploadArchaReturnQr;
+      const ticket = await api('POST', { action:'create_archa_return_qr_upload', orderId, contentType:file.type, byteSize:file.size });
+      const upload = await fetch(ticket.uploadUrl, { method:'PUT', headers:{ Authorization:`Bearer ${ticket.token}`, 'x-upsert':'false', 'content-type':file.type }, body:file });
+      if (!upload.ok) throw new Error('Не удалось загрузить QR-код. Проверьте соединение и попробуйте снова.');
+      const result = await api('POST', { action:'register_archa_return_qr', orderId, path:ticket.path, contentType:file.type, byteSize:file.size, fileName:file.name });
+      showQrFeedback(result.message || 'QR-код прикреплён к заявке.', 'success');
+      statusEl.textContent = result.message || 'QR-код прикреплён к заявке.';
+      await load(true);
+    } catch (error) {
+      showQrFeedback(error.message, 'error');
+      statusEl.textContent = error.message;
+    } finally {
+      uploadArchaReturnQr.disabled = false;
+      uploadArchaReturnQr.textContent = original;
+    }
+    return;
+  }
   if (!rejectAll && !createPayment && !createBackupPayment && !createReservationPayment && !createBalancePayment && !createExtensionPayment && !approveFreeExtension && !confirmReturnCollected && !confirmArchaLockerRetrieval && !completeArchaLockerReturn && !completeReturnWithoutVideo && !saveReturnHandoff && !confirmReplacementExchange && !rejectExtension && !revokePayment && !manualPayment && !correctPaymentAccounting && !prepareArcha && !recordArchaReservation && !markLockerLoaded && !markDeliveryDispatched && !managerStartRental && !chiefStartRentalWithoutVideo && !sendDeliveryMessage && !archaSmsSent && !manualPickupCode && !manualReturnCode && !startManualArchaReturn && !confirmCourierReturnDropoff && !prepareArchaReturn && !completeReturn && !adminClose && !recordBuyout && !cancelUnissuedOrder && !replacePrepaymentLaptop && !offerPrepaymentReplacement && !adminIncident && !adminResolveIncident && !adminOfferIncidentReplacement && !markTestOrder && !deleteTestOrder && !saveAsset && !saveRegistry && !correctManualTerm && !saveAgreedRentalPrice && !issuePromo && !resolveSupport && !replySupport && !offerAlternativeSecurity && !decideAlternativeSecurity && !settleEarlyReturn && !archiveDraft && !button) return;
   const target = rejectAll || createPayment || createBackupPayment || createReservationPayment || createBalancePayment || createExtensionPayment || approveFreeExtension || confirmReturnCollected || confirmArchaLockerRetrieval || completeArchaLockerReturn || completeReturnWithoutVideo || saveReturnHandoff || confirmReplacementExchange || rejectExtension || revokePayment || manualPayment || correctPaymentAccounting || prepareArcha || recordArchaReservation || markLockerLoaded || markDeliveryDispatched || managerStartRental || chiefStartRentalWithoutVideo || sendDeliveryMessage || archaSmsSent || manualPickupCode || manualReturnCode || startManualArchaReturn || confirmCourierReturnDropoff || prepareArchaReturn || completeReturn || adminClose || recordBuyout || cancelUnissuedOrder || replacePrepaymentLaptop || offerPrepaymentReplacement || adminIncident || adminResolveIncident || adminOfferIncidentReplacement || markTestOrder || deleteTestOrder || saveAsset || saveRegistry || correctManualTerm || saveAgreedRentalPrice || issuePromo || resolveSupport || replySupport || offerAlternativeSecurity || decideAlternativeSecurity || settleEarlyReturn || archiveDraft || button;
   if (target.disabled) return;
