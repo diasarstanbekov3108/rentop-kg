@@ -92,6 +92,7 @@ let selectedOrderId = '';
 const paymentDrafts = new Map();
 const registryDrafts = new Map();
 const manualRentalStartDrafts = new Map();
+const paymentCorrectionDrafts = new Map();
 const replacementSelections = new Map();
 let replacementPickerState = { orderId:'', filter:'all', query:'', selectedId:'' };
 let financePeriod = 'month';
@@ -732,11 +733,18 @@ function render() {
     const exactReturn = order.rental_ends_at ? `Вернуть до: <b>${escape(bishkekMoment(order.rental_ends_at))}</b> (Бишкек).` : 'Точное время возврата появится после фактического подтверждения получения клиентом.';
     const paidExtensions = (order.payments || []).filter(payment => payment.purpose === 'extension' && payment.status === 'paid');
     const extensionReceipt = paidExtensions.length ? `<br>${paidExtensions.map(payment => `Продление: <b>+${Number(payment.amount || 0).toLocaleString('ru-RU')} сом</b> · оплачено`).join('<br>')}` : '';
-    const managerReceipt = order.payment?.status === 'paid' ? `<div class="manager-request"><strong>Квитанция Rentop</strong><br>Аренда: <b>${rentalIncomeFromPayment(order.payment, order).toLocaleString('ru-RU')} сом</b> · Залог: <b>${depositFromPayment(order.payment, order).toLocaleString('ru-RU')} сом</b><br>Оплачено: <b>${Number(order.payment.amount || 0).toLocaleString('ru-RU')} сом</b>${extensionReceipt}<br>${exactReturn}</div>` : '';
+    const paidDelivery = Math.max(0, Number(paymentBreakdown(order.payment).delivery_fee || 0));
+    const managerReceipt = order.payment?.status === 'paid' ? `<div class="manager-request"><strong>Квитанция Rentop</strong><br>Аренда: <b>${rentalIncomeFromPayment(order.payment, order).toLocaleString('ru-RU')} сом</b> · Залог: <b>${depositFromPayment(order.payment, order).toLocaleString('ru-RU')} сом</b>${paidDelivery ? ` · Доставка: <b>${paidDelivery.toLocaleString('ru-RU')} сом</b>` : ''}<br>Оплачено: <b>${Number(order.payment.amount || 0).toLocaleString('ru-RU')} сом</b>${extensionReceipt}<br>${exactReturn}</div>` : '';
     const paymentState = order.payment ? `<section class="manager-section"><h3>${order.payment.provider === 'backup_qr' ? 'Резервная оплата · статический QR' : 'Оплата Bakai'}</h3><div class="manager-request">${escape(order.payment.status)} · ${Number(order.payment.amount || 0).toLocaleString('ru-RU')} сом · ${escape(order.payment.operation_id || '')}${hasActivePayment ? `<button class="danger manager-payment-revoke" data-revoke-payment="${order.id}">Отозвать QR</button>` : ''}</div>${isBackupPayment ? `<p class="manager-payment-warning">${backupReceipt ? 'Чек клиента получен. Сверьте сумму и поступление в банке, затем подтвердите оплату вручную.' : 'Клиент должен оплатить точную сумму по QR и прикрепить чек. Без чека ручное подтверждение заблокировано.'}</p>` : ''}${managerReceipt}${hasActivePayment && !isBackupPayment ? '<p class="manager-payment-warning">Используйте ручное подтверждение только после проверки поступления в Bakai Business. Отзыв уберёт QR из кабинета Rentop, но не отменяет его в Банке.</p>' : ''}${paymentMismatch}</section>` : '';
     const correctionBreakdown = paymentBreakdown(order.payment);
+    const savedCorrectionDraft = paymentCorrectionDrafts.get(String(order.id)) || {};
+    const correctionRentalAmount = Number(savedCorrectionDraft.rentalAmount ?? rentalIncomeFromPayment(order.payment, order));
+    const correctionDepositAmount = Number(savedCorrectionDraft.depositAmount ?? depositFromPayment(order.payment, order));
+    const correctionDeliveryFee = Number(savedCorrectionDraft.deliveryFee ?? correctionBreakdown.delivery_fee ?? 0);
+    const correctionReference = savedCorrectionDraft.reference ?? order.payment?.bank_transaction_id ?? '';
+    const correctionReason = savedCorrectionDraft.reason ?? '';
     const paymentAccountingCorrection = isChiefAdmin && order.payment?.status === 'paid' && !['extension','reservation'].includes(String(order.payment?.purpose || ''))
-      ? `<details class="manager-section manager-chief-tools"><summary><span>Исправить учёт оплаты</span><small>Только внутренний учёт</small></summary><p>Используйте, если при ручном подтверждении была введена неверная сумма. Банковский перевод не повторяется; исправление останется в журнале.</p><div class="manager-payment-create"><label>Аренда, сом<input data-correct-payment-rental type="number" min="0" max="1000000" step="1" value="${rentalIncomeFromPayment(order.payment, order)}"></label><label>Возвратный залог, сом<input data-correct-payment-deposit type="number" min="0" max="1000000" step="1" value="${depositFromPayment(order.payment, order)}"></label><label>Доставка Rentop, сом<input data-correct-payment-delivery type="number" min="0" max="100000" step="1" value="${Number(correctionBreakdown.delivery_fee || 0)}"></label><label>ID операции / пометка<input data-correct-payment-reference type="text" maxlength="200" value="${escape(order.payment.bank_transaction_id || '')}" placeholder="Например: операция Bakai или наличные"></label><label>Причина исправления <span>обязательно</span><textarea data-correct-payment-reason maxlength="700" placeholder="Например: при ручном подтверждении ошибочно указали 1 сом вместо фактически полученной суммы."></textarea></label><button class="secondary" data-correct-payment-accounting="${order.id}">Исправить финансовый учёт</button></div></details>`
+      ? `<details class="manager-section manager-chief-tools" data-payment-accounting-correction="${order.id}" ${savedCorrectionDraft.open ? 'open' : ''}><summary><span>Исправить учёт оплаты</span><small>Только внутренний учёт</small></summary><p>Используйте, если при ручном подтверждении была введена неверная сумма. Банковский перевод не повторяется; исправление останется в журнале.</p><div class="manager-payment-create"><label>Аренда, сом<input data-correct-payment-rental type="number" min="0" max="1000000" step="1" value="${correctionRentalAmount}"></label><label>Возвратный залог, сом<input data-correct-payment-deposit type="number" min="0" max="1000000" step="1" value="${correctionDepositAmount}"></label><label>Доставка Rentop, сом<input data-correct-payment-delivery type="number" min="0" max="100000" step="1" value="${correctionDeliveryFee}"></label><label>ID операции / пометка<input data-correct-payment-reference type="text" maxlength="200" value="${escape(correctionReference)}" placeholder="Например: операция Bakai или наличные"></label><label>Причина исправления <span>обязательно</span><textarea data-correct-payment-reason maxlength="700" placeholder="Например: при ручном подтверждении ошибочно указали 1 сом вместо фактически полученной суммы.">${escape(correctionReason)}</textarea></label><button class="secondary" data-correct-payment-accounting="${order.id}">Исправить финансовый учёт</button></div></details>`
       : '';
     const extensionRequest = order.requests.find(request => ['extension','replacement'].includes(request.kind) && ['open','in_progress'].includes(request.status));
     const extensionPayment = (order.payments || []).find(payment => payment.purpose === 'extension' && extensionRequest && payment.request_id === extensionRequest.id && ['awaiting_payment','paid'].includes(payment.status));
@@ -965,9 +973,9 @@ function manualRentalAvailableLaptops() {
 function manualRentalDays() {
   const start = manualRentalForm?.elements.startDate?.value;
   const end = manualRentalForm?.elements.endDate?.value;
-  if (!start || !end) return 1;
+  if (!start || !end) return 2;
   const days = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000);
-  return Math.max(1, days || 1);
+  return Math.max(2, days || 0);
 }
 
 function manualRentalLaptopById(id) {
@@ -984,7 +992,13 @@ function renderManualRentalLaptopChoices() {
 }
 
 function manualRentalItemAmount(laptop) {
-  return Math.max(1, Math.round(Number(laptop?.daily_rate || laptop?.dailyRate || 0) * manualRentalDays()));
+  return Math.max(1, Math.round(manualRentalItemDailyRate(laptop) * manualRentalDays()));
+}
+
+const manualRentalDailyRates = new Map();
+function manualRentalItemDailyRate(laptop) {
+  const saved = Number(manualRentalDailyRates.get(String(laptop?.id)));
+  return Math.max(1, Number.isFinite(saved) && saved > 0 ? saved : Number(laptop?.daily_rate || laptop?.dailyRate || 0));
 }
 
 function renderManualRentalItems() {
@@ -994,9 +1008,11 @@ function renderManualRentalItems() {
     manualRentalItems.innerHTML = '<p class="manager-manual-rental-empty">Добавьте хотя бы один переданный ноутбук.</p>';
     return;
   }
-  manualRentalItems.innerHTML = `<div class="manager-manual-rental-items-head"><strong>Ноутбуки в аренде</strong><span>Сумма по всем: <b data-manual-rental-total>0</b> сом</span></div>${selected.map(laptop => {
+  const days = manualRentalDays();
+  manualRentalItems.innerHTML = `<div class="manager-manual-rental-items-head"><strong>Ноутбуки в аренде · ${days} ${days === 2 ? 'дня' : days < 5 ? 'дня' : 'дней'}</strong><span>Аренда за весь срок: <b data-manual-rental-total>0</b> сом</span></div>${selected.map(laptop => {
     const title = laptop.title || laptop.name || `Ноутбук #${laptop.id}`;
-    return `<article class="manager-manual-rental-item" data-manual-rental-item="${escape(laptop.id)}"><div><strong>${escape(title)}</strong><small>${Number(laptop.daily_rate || laptop.dailyRate || 0).toLocaleString('ru-RU')} сом/день · цена за весь срок</small></div><label>Аренда, сом<input data-manual-rental-item-amount type="number" min="1" step="1" value="${manualRentalItemAmount(laptop)}" required></label><button class="secondary" data-manual-rental-remove="${escape(laptop.id)}" type="button" aria-label="Убрать ${escape(title)}">Убрать</button></article>`;
+    const dailyRate = manualRentalItemDailyRate(laptop);
+    return `<article class="manager-manual-rental-item" data-manual-rental-item="${escape(laptop.id)}"><div><strong>${escape(title)}</strong><small data-manual-rental-item-total>${days} ${days === 2 ? 'дня' : days < 5 ? 'дня' : 'дней'} × ${dailyRate.toLocaleString('ru-RU')} сом = ${manualRentalItemAmount(laptop).toLocaleString('ru-RU')} сом</small></div><label>Ставка, сом/день<input data-manual-rental-item-rate type="number" min="1" step="1" value="${dailyRate}" required></label><button class="secondary" data-manual-rental-remove="${escape(laptop.id)}" type="button" aria-label="Убрать ${escape(title)}">Убрать</button></article>`;
   }).join('')}`;
   syncManualRentalTotal();
 }
@@ -1004,7 +1020,7 @@ function renderManualRentalItems() {
 function selectedManualRentalItems() {
   return [...(manualRentalItems?.querySelectorAll('[data-manual-rental-item]') || [])].map(item => ({
     laptopId:item.dataset.manualRentalItem,
-    rentalAmount:Number(item.querySelector('[data-manual-rental-item-amount]')?.value || 0)
+    rentalAmount:Number(item.querySelector('[data-manual-rental-item-rate]')?.value || 0) * manualRentalDays()
   }));
 }
 
@@ -1012,13 +1028,30 @@ function syncManualRentalTotal() {
   const total = selectedManualRentalItems().reduce((sum, item) => sum + Math.max(0, Number(item.rentalAmount || 0)), 0);
   const target = manualRentalItems?.querySelector('[data-manual-rental-total]');
   if (target) target.textContent = total.toLocaleString('ru-RU');
+  const summary = document.getElementById('manager-manual-rental-summary');
+  if (summary) {
+    const deposit = Math.max(0, Number(manualRentalForm?.elements.depositAmount?.value || 0));
+    const delivery = Math.max(0, Number(manualRentalForm?.elements.deliveryAmount?.value || 0));
+    summary.textContent = `К оплате за ${manualRentalDays()} дня: аренда ${total.toLocaleString('ru-RU')} сом + залог ${deposit.toLocaleString('ru-RU')} сом + доставка ${delivery.toLocaleString('ru-RU')} сом = ${(total + deposit + delivery).toLocaleString('ru-RU')} сом.`;
+  }
   return total;
+}
+
+function syncManualRentalDates() {
+  const startInput = manualRentalForm?.elements.startDate;
+  const endInput = manualRentalForm?.elements.endDate;
+  if (!startInput || !endInput || !startInput.value) return;
+  const minimumEnd = moveIsoDate(startInput.value, { days:1 });
+  endInput.min = minimumEnd;
+  if (!endInput.value || endInput.value < minimumEnd) endInput.value = minimumEnd;
 }
 
 function addManualRentalLaptop() {
   const id = String(manualRentalLaptop?.value || '');
   if (!id || manualRentalLaptopIds.includes(id)) return;
   manualRentalLaptopIds = [...manualRentalLaptopIds, id];
+  const laptop = manualRentalLaptopById(id);
+  if (laptop) manualRentalDailyRates.set(id, Number(laptop.daily_rate || laptop.dailyRate || 0));
   renderManualRentalLaptopChoices();
   renderManualRentalItems();
 }
@@ -1033,14 +1066,17 @@ function showManualRentalPanel() {
   if (helpPanel) helpPanel.hidden = true;
   if (financePanel) financePanel.hidden = true;
   manualRentalLaptopIds = [];
+  manualRentalDailyRates.clear();
   renderManualRentalLaptopChoices();
   renderManualRentalItems();
   const startInput = manualRentalForm.elements.startDate;
   const endInput = manualRentalForm.elements.endDate;
   if (startInput && !startInput.value) startInput.value = bishkekIsoDate();
   if (endInput && !endInput.value) endInput.value = moveIsoDate(startInput?.value || bishkekIsoDate(), { days:1 });
+  syncManualRentalDates();
   manualRentalPanel.hidden = false;
-  statusEl.textContent = 'Внесите только уже состоявшуюся сделку. Для аренды в один день укажите одинаковые даты — система посчитает один день.';
+  syncManualRentalTotal();
+  statusEl.textContent = 'Внесите только уже состоявшуюся сделку. Минимальный срок ручной аренды — 2 оплачиваемых дня.';
   manualRentalForm.elements.customerName?.focus();
 }
 function closeManualRentalPanel() {
@@ -1083,7 +1119,25 @@ manualRentalItems?.addEventListener('click', event => {
   renderManualRentalItems();
 });
 manualRentalItems?.addEventListener('input', event => {
-  if (event.target.matches('[data-manual-rental-item-amount]')) syncManualRentalTotal();
+  if (event.target.matches('[data-manual-rental-item-rate]')) {
+    const item = event.target.closest('[data-manual-rental-item]');
+    const rate = Math.max(1, Number(event.target.value || 0));
+    if (item) {
+      manualRentalDailyRates.set(String(item.dataset.manualRentalItem), rate);
+      const itemTotal = item.querySelector('[data-manual-rental-item-total]');
+      const days = manualRentalDays();
+      if (itemTotal) itemTotal.textContent = `${days} ${days === 2 ? 'дня' : days < 5 ? 'дня' : 'дней'} × ${rate.toLocaleString('ru-RU')} сом = ${(rate * days).toLocaleString('ru-RU')} сом`;
+    }
+    syncManualRentalTotal();
+  }
+});
+manualRentalForm?.addEventListener('input', event => {
+  if (event.target.matches('[name="depositAmount"], [name="deliveryAmount"]')) syncManualRentalTotal();
+});
+manualRentalForm?.addEventListener('change', event => {
+  if (!event.target.matches('[name="startDate"], [name="endDate"]')) return;
+  syncManualRentalDates();
+  renderManualRentalItems();
 });
 
 // A manager often types the local nine digits copied from WhatsApp.  The
@@ -1111,7 +1165,7 @@ manualRentalForm?.addEventListener('submit', async event => {
     action:'create_manual_rental',
     items, customerName:fields.get('customerName'), customerPhone,
     startDate:fields.get('startDate'), endDate:fields.get('endDate'),
-    depositAmount:fields.get('depositAmount'), paymentReference:fields.get('paymentReference'),
+    depositAmount:fields.get('depositAmount'), deliveryAmount:fields.get('deliveryAmount'), paymentReference:fields.get('paymentReference'),
     deliveryAddress:fields.get('deliveryAddress'), managerNote:fields.get('managerNote'), contractSigned:fields.get('contractSigned') === 'on'
   };
   if (!items.length || items.some(item => !item.laptopId || !Number.isFinite(item.rentalAmount) || item.rentalAmount <= 0) || !payload.customerName || !payload.customerPhone || !payload.startDate || !payload.endDate || !payload.paymentReference || !payload.deliveryAddress || !payload.contractSigned) {
@@ -1133,6 +1187,7 @@ manualRentalForm?.addEventListener('submit', async event => {
   try {
     const result = await api('POST', payload);
     manualRentalForm.reset();
+    manualRentalDailyRates.clear();
     closeManualRentalPanel();
     filter = 'active';
     document.querySelectorAll('[data-filter]').forEach(item => item.classList.toggle('is-active', item.dataset.filter === filter));
@@ -1225,11 +1280,28 @@ function rememberManualRentalStartDraft(target) {
     reason:card.querySelector('[data-manager-rental-start-reason]')?.value || ''
   });
 }
+function rememberPaymentCorrectionDraft(target) {
+  const card = target?.closest('.manager-order');
+  const orderId = String(card?.dataset.managerOrder || '');
+  if (!orderId) return;
+  const details = target.closest('[data-payment-accounting-correction]');
+  const previous = paymentCorrectionDrafts.get(orderId) || {};
+  paymentCorrectionDrafts.set(orderId, {
+    ...previous,
+    open:details?.open ?? true,
+    rentalAmount:card.querySelector('[data-correct-payment-rental]')?.value ?? previous.rentalAmount,
+    depositAmount:card.querySelector('[data-correct-payment-deposit]')?.value ?? previous.depositAmount,
+    deliveryFee:card.querySelector('[data-correct-payment-delivery]')?.value ?? previous.deliveryFee,
+    reference:card.querySelector('[data-correct-payment-reference]')?.value ?? previous.reference,
+    reason:card.querySelector('[data-correct-payment-reason]')?.value ?? previous.reason
+  });
+}
 ordersEl?.addEventListener('input', event => {
   const field = event.target.closest('[data-payment-rental], [data-payment-deposit], [data-delivery-fee]');
   if (field) updatePaymentDraft(field.closest('[data-payment-draft]'));
   if (event.target.closest('[data-registry-residence], [data-registry-identity-number], [data-registry-identity-issuer], [data-registry-purpose], [data-registry-note], [data-registry-return]')) rememberRegistryDraft(event.target);
   if (event.target.closest('[data-manager-rental-start-at], [data-manager-rental-start-reason]')) rememberManualRentalStartDraft(event.target);
+  if (event.target.closest('[data-correct-payment-rental], [data-correct-payment-deposit], [data-correct-payment-delivery], [data-correct-payment-reference], [data-correct-payment-reason]')) rememberPaymentCorrectionDraft(event.target);
 });
 ordersEl?.addEventListener('change', event => {
   const field = event.target.closest('[data-delivery-charge-mode]');
@@ -1710,7 +1782,7 @@ ordersEl.addEventListener('click', async event => {
     if (payload.action === 'archive_draft_order') { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
     if (payload.action === 'revoke_bakai_payment') { const order = orders.find(item => item.id === payload.orderId); if (order) order.payment = result.payment; }
     if (payload.action === 'confirm_bakai_payment_manually') { const order = orders.find(item => item.id === payload.orderId); if (order) { order.payment = result.payment; if (result.order) Object.assign(order, result.order); } }
-    if (payload.action === 'correct_payment_accounting') { const order = orders.find(item => item.id === payload.orderId); if (order) { order.payment = result.payment; if (result.order) Object.assign(order, result.order); } }
+    if (payload.action === 'correct_payment_accounting') { const order = orders.find(item => item.id === payload.orderId); if (order) { order.payment = result.payment; if (result.order) Object.assign(order, result.order); } paymentCorrectionDrafts.delete(String(payload.orderId)); }
     if (['create_extension_bakai_payment','approve_free_extension'].includes(payload.action)) await load();
     if (payload.action === 'reject_extension_request') { const order = orders.find(item => item.id === payload.orderId); if (order && result.request) order.requests = (order.requests || []).map(item => item.id === payload.requestId ? { ...item, ...result.request } : item); }
     if (['admin_close_rental_early','admin_open_incident','record_laptop_buyout'].includes(payload.action)) { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); if (payload.action === 'record_laptop_buyout' && result.sale) laptopSales = [result.sale, ...laptopSales.filter(item => String(item.id) !== String(result.sale.id))]; }
@@ -1742,6 +1814,13 @@ ordersEl.addEventListener('click', async event => {
   } catch (error) { statusEl.textContent = error.message; showFeedback(error.message, 'error'); target.disabled = false; target.textContent = original; }
 });
 ordersEl.addEventListener('toggle', event => {
+  const correction = event.target.closest('[data-payment-accounting-correction]');
+  if (correction) {
+    rememberPaymentCorrectionDraft(correction);
+    const orderId = correction.closest('[data-manager-order]')?.dataset.managerOrder;
+    if (orderId) paymentCorrectionDrafts.set(String(orderId), { ...(paymentCorrectionDrafts.get(String(orderId)) || {}), open:correction.open });
+    return;
+  }
   const details = event.target.closest('.manager-order-details');
   if (!details) return;
   const id = details.closest('[data-manager-order]')?.dataset.managerOrder;

@@ -489,6 +489,7 @@ export default async function handler(request, response) {
       const startDate = isoCalendarDate(payload.startDate);
       const endDate = isoCalendarDate(payload.endDate);
       const depositAmount = Number(payload.depositAmount || 0);
+      const deliveryAmount = Number(payload.deliveryAmount || 0);
       // New manual deals may contain several devices. Keep the legacy
       // single-device fields accepted for a short period so an open old tab
       // cannot lose a completed WhatsApp deal during deployment.
@@ -500,9 +501,9 @@ export default async function handler(request, response) {
         rentalAmount:Number(item?.rentalAmount)
       }));
       if (!payload.contractSigned) return reply(response, 400, { error:'Подтвердите, что бумажный договор подписан и данные клиента сверены.' });
-      if (!items.length || !name || !startDate || !endDate || !Number.isFinite(depositAmount) || depositAmount < 0 || items.some(item => !Number.isInteger(item.laptopId) || !Number.isFinite(item.rentalAmount) || item.rentalAmount <= 0)) return reply(response, 400, { error:'Заполните клиента, хотя бы один ноутбук, даты, сумму аренды и залог.' });
+      if (!items.length || !name || !startDate || !endDate || !Number.isFinite(depositAmount) || depositAmount < 0 || !Number.isFinite(deliveryAmount) || deliveryAmount < 0 || items.some(item => !Number.isInteger(item.laptopId) || !Number.isFinite(item.rentalAmount) || item.rentalAmount <= 0)) return reply(response, 400, { error:'Заполните клиента, хотя бы один ноутбук, даты и суммы аренды, залога и доставки.' });
       if (new Set(items.map(item => item.laptopId)).size !== items.length) return reply(response, 400, { error:'Один и тот же ноутбук нельзя добавить в сделку дважды.' });
-      if (endDate < startDate) return reply(response, 400, { error:'Дата возврата не может быть раньше даты выдачи.' });
+      if (endDate <= startDate) return reply(response, 400, { error:'Для ручной аренды укажите дату возврата позже даты выдачи: минимальный срок — 2 оплачиваемых дня.' });
       if (reference.length < 3) return reply(response, 400, { error:'Укажите понятную отметку об оплате: наличные, перевод или номер операции.' });
       if (deliveryAddress.length < 8) return reply(response, 400, { error:'Укажите адрес фактической передачи или доставки.' });
       let phone;
@@ -518,7 +519,7 @@ export default async function handler(request, response) {
       const conflict = conflicts.find(Boolean);
       if (conflict) return reply(response, 409, { error:`Один из выбранных ноутбуков уже занят в этот период: заявка ${String(conflict.id).slice(0, 8).toUpperCase()}.` });
       const calendarDays = Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000);
-      const rentalDays = Math.max(1, calendarDays);
+      const rentalDays = Math.max(2, calendarDays);
       const startedAt = new Date().toISOString();
       // The calendar dates govern availability, while the deadline shown to
       // the client must preserve the real handover time (not midnight).
@@ -575,15 +576,15 @@ export default async function handler(request, response) {
         purpose:'rental',
         provider:'manual',
         operation_id:`MANUAL-${String(order.id).replace(/-/g, '').slice(0, 18).toUpperCase()}`,
-        amount:rentalAmount + depositAmount,
+        amount:rentalAmount + depositAmount + deliveryAmount,
         currency_id:417,
         comment:`Ручная сделка WhatsApp · ${reference}`,
         status:'paid',
         expires_at:startedAt,
         paid_at:startedAt,
-        bank_payload:{ source:'manager_manual_whatsapp', breakdown:{ rental_amount:rentalAmount, deposit_amount:depositAmount, delivery_fee:0, order_group_id:groupId, order_ids:orders.map(item => item.id) }, reference }
+        bank_payload:{ source:'manager_manual_whatsapp', breakdown:{ rental_amount:rentalAmount, deposit_amount:depositAmount, delivery_fee:deliveryAmount, order_group_id:groupId, order_ids:orders.map(item => item.id) }, reference }
       });
-      await Promise.all(orders.map((item, index) => database.createEvent({ order_id:item.id, event_type:'manager_created_manual_whatsapp_rental_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone, contract_signed:true, payment_reference:reference, rental_amount:item.total_amount, total_rental_amount:rentalAmount, deposit_amount:index === 0 ? depositAmount : 0, delivery_address:deliveryAddress, order_group_id:groupId, order_ids:orders.map(grouped => grouped.id) } })));
+      await Promise.all(orders.map((item, index) => database.createEvent({ order_id:item.id, event_type:'manager_created_manual_whatsapp_rental_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone, contract_signed:true, payment_reference:reference, rental_amount:item.total_amount, total_rental_amount:rentalAmount, deposit_amount:index === 0 ? depositAmount : 0, delivery_amount:index === 0 ? deliveryAmount : 0, delivery_address:deliveryAddress, order_group_id:groupId, order_ids:orders.map(grouped => grouped.id) } })));
       const devicesLabel = orders.length === 1 ? 'ноутбук' : orders.length < 5 ? 'ноутбука' : 'ноутбуков';
       return reply(response, 201, { ok:true, order:{ ...order, payment }, orders, message:`Успешно добавлено: ${orders.length} ${devicesLabel}. Клиент может открыть личный кабинет по номеру ${phone} — аренда уже отображается и готова к возврату через ARCHA POINT.` });
     }
@@ -595,7 +596,7 @@ export default async function handler(request, response) {
       if (!isManualContract) return reply(response, 409, { error:'Этот инструмент доступен только для ручной сделки по бумажному договору.' });
       if (!['issued','in_use'].includes(String(order.status || ''))) return reply(response, 409, { error:'Срок можно исправить только пока аренда активна и возврат ещё не начат.' });
       const endDate = isoCalendarDate(payload.endDate);
-      if (!endDate || endDate < String(order.rental_start_date || '')) return reply(response, 400, { error:'Дата возврата не может быть раньше даты выдачи.' });
+      if (!endDate || endDate <= String(order.rental_start_date || '')) return reply(response, 400, { error:'Дата возврата должна быть позже даты выдачи: минимальный срок ручной аренды — 2 оплачиваемых дня.' });
       const group = order.order_group_id ? await database.listOrdersByGroupId(order.order_group_id) : [order];
       const orders = group.length ? group : [order];
       if (orders.some(item => !['issued','in_use'].includes(String(item.status || '')))) return reply(response, 409, { error:'В сделке несколько устройств: срок нельзя менять, пока хотя бы по одному уже начат возврат.' });
@@ -603,7 +604,7 @@ export default async function handler(request, response) {
       const conflict = conflicts.find(Boolean);
       if (conflict) return reply(response, 409, { error:`Ноутбук занят на этот срок другой заявкой: ${String(conflict.id).slice(0, 8).toUpperCase()}.` });
       const corrected = await Promise.all(orders.map(async item => {
-        const days = Math.max(1, Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${item.rental_start_date}T00:00:00Z`)) / 86_400_000));
+        const days = Math.max(2, Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${item.rental_start_date}T00:00:00Z`)) / 86_400_000));
         const updated = await database.updateOrder(item.id, {
           rental_end_date:endDate,
           rental_days:days,
