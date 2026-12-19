@@ -1213,6 +1213,35 @@ export default async function handler(request, response) {
       await database.createEvent({ order_id:order.id, event_type:'manager_prepared_archa_return_handoff_from_web', actor_type:'manager', metadata:{ locker:order.return_locker_address } });
       return reply(response, 200, { ok:true, message:archaMessage(order, laptop, 'return') });
     }
+    if (payload.action === 'start_manual_archa_return') {
+      const order = await database.getOrder(String(payload.orderId || ''));
+      const isManualContract = String(order?.entry_channel || '') === 'whatsapp';
+      const registryReady = String(order?.residence_address || '').trim().length >= 15
+        && /\d/.test(String(order?.residence_address || ''))
+        && String(order?.supporting_document_type || '').trim().length >= 3
+        && String(order?.identity_document_number || '').trim().length >= 3
+        && String(order?.identity_document_issuer || '').trim().length >= 3;
+      if (!order || !isManualContract || !['issued','in_use'].includes(order.status)) return reply(response, 409, { error:'Запуск возврата доступен только для активной ручной аренды.' });
+      if (!registryReady) return reply(response, 409, { error:'Сначала сохраните полный адрес, документ, номер паспорта / ID и кем он выдан в реестре.' });
+      if (order.return_method !== 'arca_locker' || String(order.return_locker_address || '').trim().length < 8) return reply(response, 409, { error:'Сначала сохраните в реестре способ возврата «ARCHA POINT» и выберите постамат.' });
+      const updated = await database.updateOrder(order.id, {
+        status:'awaiting_return_reservation',
+        locker_status:'return_pending',
+        return_destination_address:null,
+        return_destination_note:null,
+        return_access_code:null,
+        return_access_sent_at:null
+      });
+      const smsSent = await sendCustomerSmsOnce({
+        config,
+        database,
+        order:updated,
+        eventType:'customer_sms_manual_archa_return_opened',
+        text:`RENTOP.KG: по заявке ${String(order.id).slice(0, 8).toUpperCase()} открыт возврат через ARCHA POINT. Войдите в личный кабинет по своему номеру и сначала загрузите видео ноутбука и комплекта. Код постамата придёт после проверки видео.`
+      });
+      await database.createEvent({ order_id:order.id, event_type:'manager_opened_manual_archa_return_from_web', actor_type:'manager', metadata:{ return_locker_address:order.return_locker_address, manager_phone:session.phone, sms_sent:smsSent } });
+      return reply(response, 200, { ok:true, order:updated, message:smsSent ? 'Клиенту открыт возврат через ARCHA POINT и отправлено SMS: сначала он загрузит видео в личном кабинете.' : 'Клиенту открыт возврат через ARCHA POINT. Попросите его войти в личный кабинет и загрузить видео: SMS не отправился.' });
+    }
     if (payload.action === 'save_return_handoff') {
       const order = await database.getOrder(String(payload.orderId || ''));
       const maySaveLockerReturnAddress = order?.status === 'awaiting_return_reservation' && order.return_method === 'arca_locker';
