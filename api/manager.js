@@ -749,6 +749,15 @@ export default async function handler(request, response) {
       const hasResidencePair = Boolean(residenceAddress) || Boolean(supportingDocumentType);
       if (hasResidencePair && (residenceAddress.length < 15 || !/\d/.test(residenceAddress) || supportingDocumentType.length < 3)) return reply(response, 400, { error:'Для адреса укажите полный адрес проживания (город, улица, номер дома) и выберите тип подтверждающего документа.' });
       const isManualContract = String(order.entry_channel || '') === 'whatsapp';
+      if (isManualContract) {
+        const missing = [
+          residenceAddress.length >= 15 && /\d/.test(residenceAddress) ? '' : 'полный адрес проживания с номером дома',
+          supportingDocumentType.length >= 3 ? '' : 'подтверждающий документ',
+          identityDocumentNumber.length >= 3 ? '' : 'номер паспорта / ID',
+          identityDocumentIssuer.length >= 3 ? '' : 'кем выдан документ'
+        ].filter(Boolean);
+        if (missing.length) return reply(response, 400, { error:`Заполните обязательные данные бумажного договора: ${missing.join(', ')}.`, missingFields:missing });
+      }
       if ((returnMethod || returnLockerAddress) && !isManualContract) return reply(response, 409, { error:'Плановый возврат через постамат можно сохранить только для ручной сделки.' });
       if (returnMethod && returnMethod !== 'arca_locker') return reply(response, 400, { error:'Выберите корректный способ планового возврата.' });
       if (returnMethod === 'arca_locker' && returnLockerAddress.length < 8) return reply(response, 400, { error:'Выберите точку ARCHA POINT для планового возврата.' });

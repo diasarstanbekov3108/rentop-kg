@@ -1271,6 +1271,51 @@ function rememberRegistryDraft(target) {
     returnLockerAddress:card.querySelector('[data-registry-return-locker]')?.value || ''
   });
 }
+function registryValidationIssues(card) {
+  const isManualContract = /РУЧНАЯ СДЕЛКА/.test(card?.querySelector('.manager-registry-heading p')?.textContent || '');
+  const residence = card?.querySelector('[data-registry-residence]');
+  const supportingType = card?.querySelector('[data-registry-supporting-type]');
+  const identityNumber = card?.querySelector('[data-registry-identity-number]');
+  const identityIssuer = card?.querySelector('[data-registry-identity-issuer]');
+  const returnMethod = card?.querySelector('[data-registry-return-method]');
+  const returnLocker = card?.querySelector('[data-registry-return-locker]');
+  const hasResidenceData = Boolean(residence?.value?.trim() || supportingType?.value);
+  const hasIdentityData = Boolean(identityNumber?.value?.trim() || identityIssuer?.value?.trim());
+  const issues = [];
+  const add = (field, label, invalid) => { if (invalid) issues.push({ field, label }); };
+  if (isManualContract || hasResidenceData) {
+    const address = residence?.value?.trim() || '';
+    add('residence', 'полный адрес проживания с номером дома', address.length < 15 || !/\d/.test(address));
+    add('supportingType', 'подтверждающий документ', !(supportingType?.value || '').trim());
+  }
+  if (identityNumber && (isManualContract || hasIdentityData)) {
+    add('identityNumber', 'номер паспорта / ID', (identityNumber.value || '').trim().length < 3);
+    add('identityIssuer', 'кем выдан документ', (identityIssuer.value || '').trim().length < 3);
+  }
+  if ((returnMethod?.value || '') === 'arca_locker') add('returnLocker', 'постамат возврата ARCHA POINT', (returnLocker?.value || '').trim().length < 8);
+  return issues;
+}
+function showRegistryValidationIssues(card, issues) {
+  const feedback = card?.querySelector('[data-order-feedback]');
+  if (!feedback) return;
+  feedback.className = 'manager-order-feedback is-error manager-registry-validation-error';
+  feedback.hidden = false;
+  feedback.innerHTML = `<strong>Не заполнено:</strong> ${issues.map(issue => `<button type="button" data-focus-registry-field="${issue.field}">${escape(issue.label)}</button>`).join(', ')}.`;
+  feedback.scrollIntoView({ behavior:'smooth', block:'center' });
+}
+function focusRegistryField(card, field) {
+  const selectors = {
+    residence:'[data-registry-residence]',
+    supportingType:'[data-registry-supporting-type]',
+    identityNumber:'[data-registry-identity-number]',
+    identityIssuer:'[data-registry-identity-issuer]',
+    returnLocker:'[data-registry-return-locker]'
+  };
+  const input = card?.querySelector(selectors[field] || '');
+  if (!input) return;
+  input.scrollIntoView({ behavior:'smooth', block:'center' });
+  window.setTimeout(() => input.focus({ preventScroll:true }), 250);
+}
 function rememberManualRentalStartDraft(target) {
   const card = target?.closest('.manager-order');
   const orderId = String(card?.dataset.managerOrder || '');
@@ -1310,6 +1355,12 @@ ordersEl?.addEventListener('change', event => {
   if (event.target.closest('[data-manager-rental-start-at], [data-manager-rental-start-reason]')) rememberManualRentalStartDraft(event.target);
 });
 ordersEl.addEventListener('click', async event => {
+  const registryFieldLink = event.target.closest('[data-focus-registry-field]');
+  if (registryFieldLink) {
+    event.preventDefault();
+    focusRegistryField(registryFieldLink.closest('.manager-order'), registryFieldLink.dataset.focusRegistryField);
+    return;
+  }
   const closeOrder = event.target.closest('[data-close-manager-order]');
   if (closeOrder) { setMobileOrderView(false); selectedOrderId = ''; mobileOrderStartAtTop = true; render(); return; }
   const explicitOpen = event.target.closest('[data-open-manager-order]');
@@ -1739,6 +1790,8 @@ ordersEl.addEventListener('click', async event => {
     successMessage = 'Срок ручной аренды исправлен. Клиент увидит корректную дату в личном кабинете.';
   } else if (saveRegistry) {
     const card = saveRegistry.closest('.manager-order');
+    const issues = registryValidationIssues(card);
+    if (issues.length) { showRegistryValidationIssues(card, issues); return; }
     payload = { action:'save_order_registry', orderId:saveRegistry.dataset.saveRegistry, residenceAddress:card?.querySelector('[data-registry-residence]')?.value || '', supportingDocumentType:card?.querySelector('[data-registry-supporting-type]')?.value || '', rentalPurpose:card?.querySelector('[data-registry-purpose]')?.value || '', managerNote:card?.querySelector('[data-registry-note]')?.value || '', returnConditionNote:card?.querySelector('[data-registry-return]')?.value || '', identityDocumentNumber:card?.querySelector('[data-registry-identity-number]')?.value || '', identityDocumentIssuer:card?.querySelector('[data-registry-identity-issuer]')?.value || '', returnMethod:card?.querySelector('[data-registry-return-method]')?.value || '', returnLockerAddress:card?.querySelector('[data-registry-return-locker]')?.value || '' };
     successMessage = 'Данные договора и внутренний реестр сохранены.';
   } else if (issuePromo) {
