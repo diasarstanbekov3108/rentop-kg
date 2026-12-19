@@ -291,15 +291,17 @@ function isCompactManagerViewport() {
 
 function setMobileOrderView(open) {
   const body = document.body;
+  const root = document.documentElement;
   if (open && isCompactManagerViewport()) {
     if (body.classList.contains('manager-mobile-order-open')) return;
     mobileOrderScrollY = window.scrollY;
     body.classList.add('manager-mobile-order-open');
-    body.style.top = `-${mobileOrderScrollY}px`;
+    root.classList.add('manager-mobile-order-open');
     return;
   }
-  if (!body.classList.contains('manager-mobile-order-open')) return;
+  if (!body.classList.contains('manager-mobile-order-open') && !root.classList.contains('manager-mobile-order-open')) return;
   body.classList.remove('manager-mobile-order-open');
+  root.classList.remove('manager-mobile-order-open');
   body.style.position = '';
   body.style.top = '';
   body.style.width = '';
