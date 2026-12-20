@@ -257,8 +257,8 @@ function syncBookingReturnLoginCopy() {
   const title = String(saved.laptopTitle || 'выбранный ноутбук').trim();
   if (loginTitle) loginTitle.textContent = 'Подтвердите номер';
   if (loginCopy) loginCopy.textContent = count > 1
-    ? `Вы выбрали ${count} ноутбука. После SMS-кода продолжим оформление этого же заказа.`
-    : `Вы выбрали «${title}». После SMS-кода продолжим оформление этой же заявки.`;
+    ? `Вы выбрали ${count} ноутбука. После SMS-кода откроется личный кабинет, а оформление можно будет продолжить оттуда.`
+    : `Вы выбрали «${title}». После SMS-кода откроется личный кабинет, а оформление можно будет продолжить оттуда.`;
 }
 const archaLocation = (value) => ARCHA_LOCATIONS.find(location => location.value === value) || null;
 const isValidFullName = (value) => {
@@ -1125,11 +1125,11 @@ function showRentals(orders, phone, profile = null, whatsappUrl = '', smsRequire
   const hasValidProfileName = isValidFullName(fullName);
   const returningToBooking = shouldResumeBooking();
   const selectedBooking = returningToBooking ? pendingBooking() : null;
-  const selectedLaptopTitle = String(selectedBooking?.laptopTitle || 'выбранному ноутбуку').trim();
+  const selectedLaptopTitle = String(selectedBooking?.laptopTitle || 'выбранный ноутбук').trim();
   document.getElementById('cabinet-greeting').textContent = fullName ? `Здравствуйте, ${fullName.split(' ')[1] || fullName}!` : 'Здравствуйте!';
   profileEl.innerHTML = hasValidProfileName
     ? `<div class="cabinet-profile-name"><span class="cabinet-profile-avatar" aria-hidden="true">${escape(fullName.split(' ').filter(Boolean).slice(0,2).map(part => part[0]).join('').toUpperCase() || 'R')}</span><p><strong>${escape(fullName)}</strong><span>Номер подтверждён · ${escape(phone)}</span></p></div>`
-    : `<form class="cabinet-profile-form" id="profile-form"><label for="profile-full-name">${returningToBooking ? `Последний шаг для ${escape(selectedLaptopTitle)}` : 'Заполните данные для договора'}</label><div><input id="profile-full-name" name="fullName" autocomplete="name" placeholder="Фамилия Имя · отчество при наличии" required><button class="cabinet-action" type="submit">${returningToBooking ? 'Продолжить к заявке' : 'Сохранить'}</button></div><p>${returningToBooking ? 'Номер уже подтверждён по SMS. Укажите фамилию и имя как в документе; отчество — только если оно есть. Затем сразу вернём вас к выбранному ноутбуку.' : 'Укажите фамилию и имя как в документе; отчество добавьте, только если оно есть. Номер уже подтверждён по SMS.'}</p></form>`;
+    : `<form class="cabinet-profile-form" id="profile-form"><label for="profile-full-name">Заполните данные для договора</label><div><input id="profile-full-name" name="fullName" autocomplete="name" placeholder="Фамилия Имя · отчество при наличии" required><button class="cabinet-action" type="submit">Сохранить</button></div><p>${returningToBooking ? 'Номер уже подтверждён по SMS. Укажите фамилию и имя как в документе; после сохранения останетесь в личном кабинете.' : 'Укажите фамилию и имя как в документе; отчество добавьте, только если оно есть. Номер уже подтверждён по SMS.'}</p></form>`;
   const accountParams = new URLSearchParams(window.location.search);
   const created = accountParams.get('created');
   const autoOpenDocuments = accountParams.get('open') === 'documents';
@@ -1138,8 +1138,12 @@ function showRentals(orders, phone, profile = null, whatsappUrl = '', smsRequire
   const replacementTitle = accountParams.get('replacement_title');
   const replacementTotal = Number(accountParams.get('replacement_total') || 0);
   const replacementDifference = Number(accountParams.get('replacement_difference') || 0);
-  dashboardNotice.hidden = !created;
-  if (created) {
+  dashboardNotice.hidden = true;
+  if (returningToBooking && selectedBooking) {
+    dashboardNotice.hidden = false;
+    dashboardNotice.innerHTML = `<div class="cabinet-booking-handoff"><span><strong>Выбран ноутбук: ${escape(selectedLaptopTitle)}</strong><small>${hasValidProfileName ? 'Даты и способ получения сохранены. Вы в личном кабинете — вернитесь к заявке, когда будете готовы.' : 'Даты и способ получения сохранены. Сначала сохраните ФИО для договора — затем сможете продолжить оформление.'}</small></span>${hasValidProfileName ? '<button class="cabinet-action secondary" type="button" data-resume-booking>Продолжить оформление</button>' : ''}</div>`;
+  } else if (created) {
+    dashboardNotice.hidden = false;
     const createdOrder = cabinetOrders.find(order => String(order.id) === String(created));
     dashboardNotice.textContent = createdOrder?.delivery_type === 'delivery'
       ? 'Заявка создана. Откройте «Загрузить документы»: там укажете адрес и удобное время доставки, затем при необходимости добавите льготу.'
@@ -1217,9 +1221,6 @@ function showRentals(orders, phone, profile = null, whatsappUrl = '', smsRequire
     const restoredWorkspace = document.getElementById('cabinet-order-workspace');
     if (restoredWorkspace) restoredWorkspace.scrollTop = workspaceScrollTop;
   });
-  if (returningToBooking && hasValidProfileName) {
-    window.setTimeout(() => window.location.assign('/?resume_booking=1'), 120);
-  }
 }
 function showLogin() {
   sessionViewEpoch += 1;
@@ -1299,6 +1300,13 @@ codeForm?.addEventListener('submit', async event => { event.preventDefault(); co
 document.getElementById('change-phone')?.addEventListener('click', () => { codeForm.hidden = true; phoneForm.hidden = false; codeInput.value = ''; message(''); phoneInput.focus(); });
 document.getElementById('cabinet-logout')?.addEventListener('click', async () => { await request('POST', { action:'logout' }).catch(() => {}); showLogin(); phoneForm.hidden = false; codeForm.hidden = true; phoneInput.value = ''; codeInput.value = ''; pendingPhone = ''; message('Вы вышли из кабинета.'); });
 document.addEventListener('click', event => {
+  const resumeBooking = event.target.closest('[data-resume-booking]');
+  if (resumeBooking) {
+    resumeBooking.disabled = true;
+    resumeBooking.textContent = 'Открываем…';
+    window.location.assign('/?resume_booking=1');
+    return;
+  }
   const openOrder = event.target.closest('[data-open-order]');
   if (openOrder) {
     openOrderWorkspace(openOrder.dataset.openOrder);
@@ -1987,11 +1995,6 @@ profileEl?.addEventListener('submit', async event => {
   const form = event.target; const button = form.querySelector('button'); button.disabled = true;
   try {
     await request('POST', { action:'save_profile', fullName:new FormData(form).get('fullName') });
-    if (shouldResumeBooking()) {
-      button.textContent = 'Возвращаемся к заявке…';
-      window.location.assign('/?resume_booking=1');
-      return;
-    }
     const fresh = await request('GET');
     if (fresh.authenticated) {
       showRentals(fresh.orders || [], fresh.phone, fresh.profile, fresh.whatsappUrl, fresh.offerSmsConsentRequired, fresh.promos, fresh.benefits);
