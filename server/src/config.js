@@ -99,6 +99,10 @@ export function loadConfig(env = process.env) {
     offerSmsConsentRequired: String(env.OFFER_SMS_CONSENT_REQUIRED || 'true').trim().toLowerCase() !== 'false',
     bakai: {
       baseUrl: (env.BAKAI_API_BASE_URL || 'https://openbanking-api.bakai.kg').replace(/\/$/, ''),
+      // Optional signed egress proxy. Use it when Bakai whitelists source IPs:
+      // the proxy owns the fixed IP and accepts only signed Rentop requests.
+      egressProxyUrl: String(env.BAKAI_EGRESS_PROXY_URL || '').trim().replace(/\/$/, ''),
+      egressProxySecret: String(env.BAKAI_EGRESS_PROXY_SECRET || '').trim(),
       // The bearer token is issued after the one-time Bakai API credentials
       // are used. Rentop sends that issued token for QR requests.
       // Bakai displays the token together with the "Bearer" scheme in some

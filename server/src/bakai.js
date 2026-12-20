@@ -1,6 +1,83 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 
 const SOM_CURRENCY_ID = 417;
+
+export class BakaiIntegrationError extends Error {
+  constructor(message, diagnostic = {}) {
+    super(message);
+    this.name = 'BakaiIntegrationError';
+    this.code = diagnostic.code || 'BAKAI_REQUEST_FAILED';
+    this.bakaiDiagnostic = Object.freeze({
+      code:this.code,
+      transport:diagnostic.transport || 'vercel-direct',
+      path:diagnostic.path || '',
+      httpStatus:Number.isInteger(diagnostic.httpStatus) ? diagnostic.httpStatus : null,
+      contentType:String(diagnostic.contentType || ''),
+      requestId:String(diagnostic.requestId || ''),
+      responseKind:diagnostic.responseKind || 'unknown'
+    });
+  }
+}
+
+export function bakaiErrorDiagnostic(error) {
+  return error?.bakaiDiagnostic && typeof error.bakaiDiagnostic === 'object' ? error.bakaiDiagnostic : null;
+}
+
+function isHtmlResponse(contentType, body) {
+  const text = typeof body === 'string' ? body.trim().slice(0, 400).toLowerCase() : '';
+  return /text\/html|application\/xhtml\+xml/i.test(String(contentType || '')) || /^<!doctype html|^<html[\s>]|<head[\s>]|<body[\s>]/i.test(text);
+}
+
+function isWhitelistResponse(body) {
+  const text = typeof body === 'string' ? body : safeDetails(body);
+  return /white\s*list|whitelist|source\s*ip|ip\s*(address|not allowed|denied|blocked)|access\s*denied|forbidden/i.test(text);
+}
+
+function responseKind(contentType, body) {
+  if (isHtmlResponse(contentType, body)) return 'html';
+  if (typeof body === 'string') return 'text';
+  if (body && typeof body === 'object') return 'json';
+  return 'empty';
+}
+
+function bakaiFailureMessage(code, { status, path, transport }) {
+  if (code === 'BAKAI_EGRESS_OR_WHITELIST') return `Bakai GenerateQR не принял запрос как API-ответ (${transport}; ${path}; HTTP ${status || '—'}). Получен HTML/блокировка вместо JSON — вероятно, Банку не известен исходящий IP. QR не создан: используйте резервный QR с ручной сверкой либо проверьте whitelist Банка / BAKAI_EGRESS_PROXY_URL.`;
+  if (code === 'BAKAI_AUTHENTICATION_FAILED') return `Bakai отклонил авторизацию для ${path} (HTTP ${status}). Проверьте BAKAI_API_TOKEN.`;
+  if (code === 'BAKAI_REQUEST_REJECTED') return `Bakai отклонил параметры GenerateQR (HTTP ${status}). Проверьте договорённый контракт запроса.`;
+  if (code === 'BAKAI_UPSTREAM_UNAVAILABLE') return `Bakai временно недоступен для ${path} (HTTP ${status}). QR не создан; используйте резервный QR или повторите позже.`;
+  return `Bakai не выполнил запрос ${path}. QR не создан.`;
+}
+
+function diagnosticCode({ status, contentType, body }) {
+  if (isHtmlResponse(contentType, body) || isWhitelistResponse(body)) return 'BAKAI_EGRESS_OR_WHITELIST';
+  if (status === 401) return 'BAKAI_AUTHENTICATION_FAILED';
+  if ([400, 404, 409, 422].includes(status)) return 'BAKAI_REQUEST_REJECTED';
+  if (status === 429 || status >= 500) return 'BAKAI_UPSTREAM_UNAVAILABLE';
+  return 'BAKAI_REQUEST_FAILED';
+}
+
+function requestTransport(config) {
+  return config.bakai.egressProxyUrl ? 'fixed-egress-proxy' : 'vercel-direct';
+}
+
+function requestUrl(config, path) {
+  const origin = config.bakai.egressProxyUrl || config.bakai.baseUrl;
+  return `${origin.replace(/\/$/, '')}${path}`;
+}
+
+function proxySignatureHeaders(config, path, options) {
+  if (!config.bakai.egressProxyUrl) return {};
+  if (!config.bakai.egressProxySecret) throw new BakaiIntegrationError('Прокси Bakai включён, но в Vercel не задан BAKAI_EGRESS_PROXY_SECRET.', { code:'BAKAI_PROXY_NOT_CONFIGURED', transport:'fixed-egress-proxy', path });
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const method = String(options.method || 'GET').toUpperCase();
+  const body = typeof options.body === 'string' ? options.body : '';
+  const signature = createHmac('sha256', config.bakai.egressProxySecret).update(`${timestamp}.${method}.${path}.${body}`).digest('hex');
+  return {
+    'x-rentop-proxy-timestamp':timestamp,
+    'x-rentop-proxy-signature':signature,
+    'x-rentop-proxy-version':'1'
+  };
+}
 
 function nestedResponseValue(body, ...names) {
   const wanted = new Set(names.map((name) => String(name).replace(/[^a-z0-9]/gi, '').toLowerCase()));
@@ -47,10 +124,14 @@ function safeDetails(value) {
   try { return JSON.stringify(clean).slice(0, 700); } catch { return ''; }
 }
 
-function bankError(response, body) {
+function bankError(response, body, meta) {
+  const code = diagnosticCode({ status:response.status, contentType:meta.contentType, body });
+  if (code !== 'BAKAI_REQUEST_FAILED') {
+    return new BakaiIntegrationError(bakaiFailureMessage(code, { status:response.status, path:meta.path, transport:meta.transport }), { ...meta, code, httpStatus:response.status, responseKind:responseKind(meta.contentType, body) });
+  }
   const message = typeof body === 'string' ? body : body?.message || body?.error || body?.title || `Bakai API returned ${response.status}`;
   const details = typeof body === 'string' ? '' : safeDetails(body?.errors || body?.detail ? { detail:body.detail, errors:body.errors } : body);
-  return new Error(`Bakai: ${message}${details ? ` · ${details}` : ''}`);
+  return new BakaiIntegrationError(`Bakai: ${message}${details ? ` · ${details}` : ''}`, { ...meta, code, httpStatus:response.status, responseKind:responseKind(meta.contentType, body) });
 }
 
 async function bankRequest(config, path, options = {}) {
@@ -59,27 +140,30 @@ async function bankRequest(config, path, options = {}) {
   // a useful error instead of a terminated request and a frozen button.
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
-    const response = await fetch(`${config.bakai.baseUrl}${path}`, {
+    const response = await fetch(requestUrl(config, path), {
       ...options,
       signal:controller.signal,
-      headers: { accept:'application/json', 'content-type':'application/json', ...(options.headers || {}) }
+      headers: { accept:'application/json', 'content-type':'application/json', ...(options.headers || {}), ...proxySignatureHeaders(config, path, options) }
     });
     const rawBody = await response.text();
     let body = {};
     if (rawBody) {
       try { body = JSON.parse(rawBody); } catch { body = rawBody.trim(); }
     }
-    if (!response.ok) throw bankError(response, body);
+    const meta = {
+      status:response.status,
+      contentType:response.headers.get('content-type') || 'не указан',
+      requestId:response.headers.get('x-request-id') || response.headers.get('request-id') || '',
+      path,
+      transport:requestTransport(config)
+    };
+    if (!response.ok) throw bankError(response, body, meta);
     return {
       body,
-      meta:{
-        status:response.status,
-        contentType:response.headers.get('content-type') || 'не указан',
-        requestId:response.headers.get('x-request-id') || response.headers.get('request-id') || ''
-      }
+      meta
     };
   } catch (error) {
-    if (error?.name === 'AbortError') throw new Error(`Bakai не ответил за 8 секунд на ${path}. Проверьте доступ API у Банка и повторите позже.`);
+    if (error?.name === 'AbortError') throw new BakaiIntegrationError(`Bakai не ответил за 8 секунд на ${path}. Проверьте доступ API у Банка, фиксированный IP или повторите позже.`, { code:'BAKAI_NETWORK_TIMEOUT', transport:requestTransport(config), path, responseKind:'timeout' });
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -118,7 +202,17 @@ async function activeBakaiToken(config) {
 
 export async function verifyBakaiToken(config) {
   getBakaiToken(config);
-  return true;
+  return getBakaiConnectionInfo(config);
+}
+
+export function getBakaiConnectionInfo(config) {
+  const proxyEnabled = Boolean(config.bakai.egressProxyUrl);
+  return Object.freeze({
+    transport:requestTransport(config),
+    proxyEnabled,
+    proxySigned:proxyEnabled && Boolean(config.bakai.egressProxySecret),
+    generateQrPath:'/api/Qr/GenerateQR'
+  });
 }
 
 export function makePaymentOperationId(orderId) {
@@ -144,7 +238,11 @@ export async function generateBakaiQr(config, { operationId, amount, comment, tt
       })
     }));
   } catch (error) {
-    throw new Error(`Ошибка создания QR Bakai (GenerateQR): ${error.message}`);
+    if (error instanceof BakaiIntegrationError) {
+      error.message = `Ошибка создания QR Bakai (GenerateQR): ${error.message}`;
+      throw error;
+    }
+    throw new BakaiIntegrationError(`Ошибка создания QR Bakai (GenerateQR): ${error.message}`, { code:'BAKAI_NETWORK_ERROR', transport:requestTransport(config), path:'/api/Qr/GenerateQR', responseKind:'network' });
   }
   // Bakai has returned the payload in different wrappers for different
   // Business environments (data/result/response) and uses both QRImage and
@@ -162,6 +260,10 @@ export async function generateBakaiQr(config, { operationId, amount, comment, tt
   if (!qrLink && !qrImage && !qrImageWithFrame) {
     const fields = responseFieldNames(body) || 'пустой ответ';
     const responseDetails = `HTTP ${meta?.status || '—'}, ${meta?.contentType || 'тип не указан'}${meta?.requestId ? `, запрос ${meta.requestId}` : ''}`;
+    const code = diagnosticCode({ status:meta?.status || 200, contentType:meta?.contentType, body });
+    if (code === 'BAKAI_EGRESS_OR_WHITELIST') {
+      throw new BakaiIntegrationError(bakaiFailureMessage(code, { status:meta?.status, path:'/api/Qr/GenerateQR', transport:meta?.transport || requestTransport(config) }), { ...meta, code, path:'/api/Qr/GenerateQR', responseKind:responseKind(meta?.contentType, body) });
+    }
     throw new Error(`Bakai вернул не API-ответ (${responseDetails}; поля: ${fields}). QR банком не подтверждён, счёт Rentop не сохранён.`);
   }
   return { ...body, qrImage, qrImageWithFrame, qrLink };

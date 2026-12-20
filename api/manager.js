@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { loadConfig } from '../server/src/config.js';
 import { createSupabaseApi } from '../server/src/supabase.js';
-import { verifyBakaiToken, generateBakaiQr, makePaymentOperationId } from '../server/src/bakai.js';
+import { bakaiErrorDiagnostic, verifyBakaiToken, generateBakaiQr, makePaymentOperationId } from '../server/src/bakai.js';
 import { createNikitaSmsClient, normalizeKyrgyzPhone } from '../server/src/sms.js';
 import { createTelegramApi } from '../server/src/telegram.js';
 import { sendCustomerSmsOnce } from '../server/src/customer-sms.js';
@@ -213,6 +213,7 @@ export default async function handler(request, response) {
   const session = raw ? await database.getCabinetSession(hash(config.customerOtpHmacSecret, raw)) : null;
   if (!session || session.revoked_at || new Date(session.expires_at) <= new Date() || !samePhone(session.phone, config.managerPhone)) return reply(response, 401, { error:'Войдите в кабинет с номером менеджера.', code:'MANAGER_AUTH_REQUIRED' });
   const isChiefAdmin = samePhone(session.phone, config.adminManagerPhone);
+  let actionPayload = {};
   try {
     if (request.method === 'GET') {
       if (String(request.query?.access || '') === '1') return reply(response, 200, { manager:true });
@@ -415,7 +416,7 @@ export default async function handler(request, response) {
       });
     }
     if (request.method !== 'POST') return reply(response, 405, { error:'Method not allowed.' });
-    const payload = request.body || {};
+    const payload = actionPayload = request.body || {};
     if (payload.action === 'test_manager_notification') {
       try {
         await createTelegramApi(config.telegramBotToken).sendMessage(
@@ -1023,8 +1024,11 @@ export default async function handler(request, response) {
       });
     }
     if (payload.action === 'check_bakai_connection') {
-      await verifyBakaiToken(config);
-      return reply(response, 200, { ok:true, message:'API bearer-токен Bakai сохранён. QR и платёж не создавались.' });
+      const connection = await verifyBakaiToken(config);
+      const transport = connection.proxyEnabled
+        ? (connection.proxySigned ? 'через настроенный прокси с фиксированным IP' : 'через прокси, но подпись прокси не настроена')
+        : 'напрямую из Vercel (исходящий IP не фиксирован)';
+      return reply(response, 200, { ok:true, connection, message:`Токен Bakai сохранён. GenerateQR при создании счёта пойдёт ${transport}. Тест не создаёт QR и не проверяет whitelist Банка.` });
     }
     if (payload.action === 'advance_order') {
       let order = await database.getOrder(String(payload.orderId || ''));
@@ -1717,5 +1721,20 @@ export default async function handler(request, response) {
       return reply(response, 200, { ok:true, payment:updatedPayment, order:updatedOrder });
     }
     return reply(response, 400, { error:'Неизвестное действие.' });
-  } catch (error) { console.error('Manager API failed:', error.message); return reply(response, 400, { error:error.message || 'Не удалось загрузить панель менеджера.' }); }
+  } catch (error) {
+    const diagnostic = bakaiErrorDiagnostic(error);
+    if (diagnostic && actionPayload?.orderId) {
+      await database.createEvent({
+        order_id:String(actionPayload.orderId),
+        event_type:'manager_bakai_qr_generation_failed_from_web',
+        actor_type:'manager',
+        metadata:{ action:String(actionPayload.action || ''), manager_phone:session.phone, ...diagnostic }
+      }).catch(eventError => console.error('Bakai failure audit event failed:', eventError.message));
+    }
+    console.error('Manager API failed:', diagnostic ? JSON.stringify(diagnostic) : error.message);
+    return reply(response, diagnostic ? 502 : 400, {
+      error:error.message || 'Не удалось загрузить панель менеджера.',
+      ...(diagnostic ? { code:diagnostic.code, bakai:diagnostic } : {})
+    });
+  }
 }

@@ -927,7 +927,7 @@ testBakaiButton?.addEventListener('click', async () => {
   testBakaiButton.disabled = true;
   const original = testBakaiButton.textContent;
   testBakaiButton.textContent = 'Проверяем…';
-  bakaiMessage('Запрашиваем токен Bakai. QR и платёж не создаются.');
+  bakaiMessage('Проверяем конфигурацию Bakai и маршрут GenerateQR. QR и платёж не создаются.');
   try {
     const result = await api('POST', { action:'check_bakai_connection' });
     bakaiMessage(result.message || 'Авторизация Bakai успешна.', 'success');
