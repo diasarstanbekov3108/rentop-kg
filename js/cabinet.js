@@ -1811,7 +1811,10 @@ document.addEventListener('submit', async event => {
     const requiredKinds = String(documentForm.dataset.requiredKinds || '').split(',').filter(Boolean);
     const files = ['identity_front', 'identity_back', 'selfie', 'supporting', 'benefit_proof', 'payment_receipt', 'issue_video', 'return_video', 'alternative_security_video', 'alternative_security_address', 'alternative_security_work', 'alternative_security_study'].map(kind => ({ kind, file:documentForm.elements[kind]?.files?.[0] })).filter(item => item.file);
     const isReplacement = documentForm.dataset.documentReplacement === '1';
-    const isEvidence = documentForm.dataset.evidenceUpload === 'true';
+    // A backup-payment receipt is standalone evidence too. It must never be
+    // held hostage by the application/delivery fields that were completed
+    // earlier in the booking flow.
+    const isEvidence = documentForm.dataset.evidenceUpload === 'true' || documentForm.dataset.paymentReceiptUpload === 'true';
     const isPaymentReceipt = documentForm.dataset.paymentReceiptUpload === 'true';
     const isAlternativeSecurity = documentForm.dataset.alternativeSecurityUpload === 'true';
     const formError = (text, fieldNames = []) => {
@@ -1923,7 +1926,7 @@ document.addEventListener('submit', async event => {
       for (let index = 0; index < files.length; index += 2) await Promise.all(files.slice(index, index + 2).map(uploadOne));
       const successText = documentForm.dataset.requiredKinds === 'benefit_proof' ? 'Льготный документ отправлен. Ожидайте проверки менеджером.' : isPaymentReceipt ? 'Чек отправлен. Менеджер сверит поступление в банке.' : isAlternativeSecurity ? 'Дополнительная проверка отправлена. Менеджер примет решение по залогу.' : isEvidence ? 'Видео загружено. Выполните следующий шаг в заявке.' : 'Документы отправлены. Заявка передана менеджеру на проверку.';
       const order = cabinetOrders.find(item => String(item.id) === String(documentForm.dataset.order));
-      if (order && isEvidence) {
+      if (order && isEvidence && !isPaymentReceipt) {
         // The upload is already registered safely. Mirror it locally before
         // the background read completes, so the next action is immediately
         // clear even on a slow mobile connection.
