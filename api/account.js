@@ -190,6 +190,7 @@ export default async function handler(request, response) {
       const sharedPayment = order.order_group_id ? groupPayment.get(String(order.order_group_id)) || null : null;
       const reservationPayment = payments.find(payment => payment.purpose === 'reservation') || (sharedPayment?.purpose === 'reservation' ? sharedPayment : null);
       const balancePayment = payments.find(payment => payment.purpose === 'balance') || (sharedPayment?.purpose === 'balance' ? sharedPayment : null);
+      const depositPayment = payments.find(payment => payment.purpose === 'deposit') || null;
       const invoicePayment = balancePayment || payments.find(payment => payment.purpose === 'rental') || reservationPayment || sharedPayment;
       const groupedItems = (ordersByGroup.get(String(order.order_group_id)) || [order]).map(item => {
         const itemLaptop = laptopById.get(String(item.laptop_id));
@@ -211,6 +212,7 @@ export default async function handler(request, response) {
       payment:paymentWithRecoveredBreakdown(invoicePayment, invoiceEventsByOrder.get(String(order.id)) || []),
       reservationPayment,
       balancePayment,
+      depositPayment,
       extensionPayment:payments.find(payment => payment.purpose === 'extension' && ['awaiting_payment', 'paid'].includes(payment.status)) || null
     };
     });

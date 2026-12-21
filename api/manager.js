@@ -121,8 +121,11 @@ async function notifyCustomerAboutInvoice(config, database, order, payment, labe
   const reference = String(order.id || '').slice(0, 8).toUpperCase();
   const amount = Number(payment.amount).toLocaleString('ru-RU');
   const isExtension = payment.purpose === 'extension';
+  const isDeposit = payment.purpose === 'deposit';
   const text = isExtension
     ? `RENTOP.KG: по заявке ${reference} подготовлен QR-счёт на продление — ${amount} сом. Откройте личный кабинет и оплатите QR. Новый срок подтвердится после оплаты.`
+    : isDeposit
+      ? `RENTOP.KG: по заявке ${reference} подготовлен отдельный QR на возвратный залог — ${amount} сом. Откройте личный кабинет, оплатите QR и прикрепите чек.`
     : `RENTOP.KG: ${label} по заявке ${reference} на ${amount} сом готов в личном кабинете. Откройте QR и оплатите, чтобы мы начали подготовку выдачи.`;
   return sendCustomerSmsOnce({
     config, database, order,
@@ -142,8 +145,11 @@ async function notifyCustomerPaymentConfirmed(config, database, order, payment) 
   const reference = String(order.id || '').slice(0, 8).toUpperCase();
   const amount = Number(payment.amount || 0).toLocaleString('ru-RU');
   const isExtension = payment.purpose === 'extension';
+  const isDeposit = payment.purpose === 'deposit';
   const text = isExtension
     ? `RENTOP.KG: продление по заявке ${reference} оплачено. Новый срок аренды — до ${bishkekDateTime(order.rental_ends_at) || order.rental_end_date} (Бишкек).`
+    : isDeposit
+      ? `RENTOP.KG: возвратный залог по заявке ${reference} (${amount} сом) подтверждён. Мы готовим выдачу и сообщим о следующем шаге.`
     : payment.purpose === 'reservation'
       ? `RENTOP.KG: предоплата по заявке ${reference} (${amount} сом) подтверждена. Ноутбук закреплён за вами на выбранные даты. Остаток оплаты появится перед выдачей.`
       : `RENTOP.KG: оплата по заявке ${reference} (${amount} сом) подтверждена. Мы готовим выдачу и сообщим о следующем шаге.`;
@@ -233,7 +239,7 @@ export default async function handler(request, response) {
         const laptopsById = new Map(laptops.map(laptop => [String(laptop.id), laptop]));
         const testOrderIds = new Set(testEvents.map(event => String(event.order_id)));
         const entries = payments
-          .filter(payment => ['rental','balance','extension'].includes(String(payment.purpose || 'rental')))
+          .filter(payment => ['rental','balance','extension','deposit'].includes(String(payment.purpose || 'rental')))
           .map(payment => {
             const order = ordersById.get(String(payment.order_id));
             if (!order || testOrderIds.has(String(order.id))) return null;
@@ -363,6 +369,7 @@ export default async function handler(request, response) {
           requests,
           reservationPayment:payments.find(payment => payment.purpose === 'reservation') || null,
           balancePayment:payments.find(payment => payment.purpose === 'balance') || null,
+          depositPayment:payments.find(payment => payment.purpose === 'deposit') || null,
           payment:payments.find(payment => payment.purpose === 'balance') || payments.find(payment => payment.purpose === 'rental') || payments.find(payment => payment.purpose === 'reservation') || null,
           payments,
           is_manual_contract:isManualContract,
@@ -389,7 +396,7 @@ export default async function handler(request, response) {
         if (heldTestOrderIds.has(String(order.id))) return [];
         const laptop = heldLaptopsById.get(String(order.laptop_id));
         return (heldPaymentsByOrder.get(String(order.id)) || [])
-          .filter(payment => payment.status === 'paid' && ['rental','balance'].includes(String(payment.purpose || 'rental')))
+          .filter(payment => payment.status === 'paid' && ['rental','balance','deposit'].includes(String(payment.purpose || 'rental')))
           .map(payment => ({
             order_id:order.id,
             order_reference:String(order.id).slice(0, 8).toUpperCase(),
@@ -1515,6 +1522,38 @@ export default async function handler(request, response) {
       await notifyCustomerAboutInvoice(config, database, order, payment, 'резервный счёт на аренду');
       return reply(response, 201, { ok:true, payment });
     }
+    if (payload.action === 'create_backup_deposit_payment') {
+      const order = await database.getOrder(String(payload.orderId || ''));
+      if (!order) return reply(response, 404, { error:'Заявка не найдена.' });
+      if (!['confirmed', 'payment_review'].includes(String(order.status || ''))) return reply(response, 409, { error:'Отдельный залог можно выставить только после подтверждения аренды и до выдачи.' });
+      const groupedOrders = await invoiceOrders(database, order);
+      if (groupedOrders.some(item => !['confirmed', 'payment_review'].includes(String(item.status || '')))) return reply(response, 409, { error:'Не все позиции заказа находятся на этапе подтверждённой оплаты.' });
+      const allPayments = (await Promise.all(groupedOrders.map(item => database.listOrderPayments(item.id).catch(() => [])))).flat();
+      const rentalPayment = allPayments.find(item => item.status === 'paid' && ['rental', 'balance'].includes(String(item.purpose || 'rental')));
+      if (!rentalPayment) return reply(response, 409, { error:'Сначала подтвердите оплату аренды. Отдельный залог нельзя выставить вместо аренды.' });
+      const alreadyPaidDeposit = allPayments.some(item => item.status === 'paid' && item.purpose === 'deposit') || financeDepositAmount(rentalPayment, order) > 0;
+      if (alreadyPaidDeposit) return reply(response, 409, { error:'Возвратный залог по этой заявке уже учтён.' });
+      if (allPayments.some(item => item.purpose === 'deposit' && item.status === 'awaiting_payment' && new Date(item.expires_at) > new Date())) return reply(response, 409, { error:'Для залога уже создан активный QR. Дождитесь чека или отзовите его.' });
+      const amount = Math.round(Number(payload.depositAmount));
+      if (!Number.isFinite(amount) || amount < 1 || amount > 1_000_000) return reply(response, 400, { error:'Укажите возвратный залог от 1 до 1 000 000 сом.' });
+      const operationId = `BACKUP-DEPOSIT-${makePaymentOperationId(order.id)}`;
+      const payment = await database.createOrderPayment({
+        order_id:order.id,
+        purpose:'deposit',
+        provider:'backup_qr',
+        operation_id:operationId,
+        amount,
+        currency_id:417,
+        comment:`Rentop deposit ${String(order.id).slice(0, 8).toUpperCase()}`,
+        qr_image:config.backupPayment.qrImageUrl,
+        bank_payload:{ source:'manager_backup_static_deposit_qr', provider_name:config.backupPayment.providerName, manual_receipt_required:true, breakdown:{ rental_amount:0, deposit_amount:amount, delivery_fee:0, order_group_id:order.order_group_id || null, order_ids:groupedOrders.map(item => item.id) } },
+        status:'awaiting_payment',
+        expires_at:new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+      });
+      await Promise.all(groupedOrders.map(item => database.createEvent({ order_id:item.id, event_type:'backup_deposit_qr_created_from_web', actor_type:'manager', metadata:{ operation_id:operationId, amount, order_group_id:order.order_group_id || null, order_ids:groupedOrders.map(grouped => grouped.id) } })));
+      await notifyCustomerAboutInvoice(config, database, order, payment, 'счёт на возвратный залог');
+      return reply(response, 201, { ok:true, payment });
+    }
     if (payload.action === 'create_reservation_bakai_payment') {
       const order = await database.getOrder(String(payload.orderId || ''));
       if (!order || order.status !== 'awaiting_payment') return reply(response, 409, { error:'Предоплату можно выставить только после проверки документов и до полной оплаты.' });
@@ -1664,6 +1703,11 @@ export default async function handler(request, response) {
       const payment = await database.getOrderPayment(order.id).catch(() => null);
       if (!payment || payment.status !== 'awaiting_payment') return reply(response, 409, { error:'Активный QR для этой заявки не найден.' });
       const revoked = await database.updateOrderPayment(payment.id, { status:'revoked' });
+      if (payment.purpose === 'deposit' && order.status === 'payment_review') {
+        const groupId = String(paymentBreakdown(payment).order_group_id || '').trim();
+        const groupedOrders = groupId ? await database.listOrdersByGroupId(groupId).catch(() => []) : [order];
+        await Promise.all((groupedOrders.length ? groupedOrders : [order]).map(item => database.updateOrder(item.id, { status:'confirmed' })));
+      }
       await database.createEvent({ order_id:order.id, event_type:payment.provider === 'backup_qr' ? 'backup_qr_revoked_from_web' : 'bakai_payment_revoked_from_web', actor_type:'manager', metadata:{ operation_id:payment.operation_id, provider:payment.provider || 'bakai' } }).catch(error => console.error('Payment revocation audit event failed:', error.message));
       return reply(response, 200, { ok:true, payment:revoked });
     }
@@ -1710,6 +1754,9 @@ export default async function handler(request, response) {
           if (payment.purpose === 'reservation' && item.status === 'awaiting_payment') {
             const reserved = await database.updateOrder(item.id, { status:'reserved', reservation_amount:Number(payment.amount || 0), reservation_paid_at:now, reservation_balance_due_at:`${item.rental_start_date}T00:00:00+06:00`, payment_channel:payment.provider === 'backup_qr' ? 'backup_qr_manual_review' : 'bakai_manual_review', payment_receipt_received_at:now, payment_confirmed_at:now, hold_expires_at:null });
             if (String(item.id) === String(order.id)) updatedOrder = reserved || item;
+          } else if (payment.purpose === 'deposit' && item.status === 'payment_review') {
+            const confirmed = await database.updateOrder(item.id, { status:'confirmed', payment_channel:payment.provider === 'backup_qr' ? 'backup_qr_manual_review' : 'bakai_manual_review', payment_receipt_received_at:now, payment_confirmed_at:now, hold_expires_at:null });
+            if (String(item.id) === String(order.id)) updatedOrder = confirmed || item;
           } else if (payment.purpose !== 'reservation' && ['awaiting_payment','reserved'].includes(item.status)) {
             const confirmed = await database.updateOrder(item.id, { status:'confirmed', payment_channel:payment.provider === 'backup_qr' ? 'backup_qr_manual_review' : 'bakai_manual_review', payment_receipt_received_at:now, payment_confirmed_at:now, hold_expires_at:null });
             if (String(item.id) === String(order.id)) updatedOrder = confirmed || item;
