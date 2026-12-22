@@ -33,6 +33,7 @@ let pendingFilterFrame = null;
 let pendingFilterFallback = null;
 let catalogOpening = false;
 let catalogOpenRequested = false;
+let returnToCatalogAfterOrder = false;
 let archaSelectionMode = false;
 let cabinetSession = null;
 const CABINET_BOOKING_KEY = 'rentop-pending-booking-v1';
@@ -314,7 +315,8 @@ function renderComparison() {
   ];
   comparisonContent.innerHTML = `<div class="catalog-compare-table"><div class="catalog-compare-row is-head" style="--compare-count:${selected.length}"><span>Характеристика</span>${selected.map(item => `<strong>${formatLaptopTitle(item.title)}</strong>`).join('')}</div>${rows.map(([label, values]) => `<div class="catalog-compare-row" style="--compare-count:${selected.length}"><span>${label}</span>${values.map(value => `<b>${value}</b>`).join('')}</div>`).join('')}</div><div class="catalog-compare-actions">${selected.map(item => `<button type="button" class="btn-card" data-id="${item.id}">Оформить заявку · ${item.title}</button>`).join('')}</div>`;
   comparisonContent.querySelectorAll('.btn-card').forEach(button => button.addEventListener('click', () => {
-    if (catalogBrowser && !catalogBrowser.hidden) setCatalogBrowser(false);
+    returnToCatalogAfterOrder = Boolean(catalogBrowser && !catalogBrowser.hidden);
+    if (returnToCatalogAfterOrder) setCatalogBrowser(false);
     openOrderModal(Number(button.dataset.id), { deliveryType: archaSelectionMode ? 'arca_locker' : 'delivery' });
   }));
 }
@@ -436,7 +438,8 @@ function renderLaptops(items, append = false, target = catalogGrid) {
     btn.onclick = (e) => {
       const id = Number(e.currentTarget.dataset.id);
       if (replacementMode) return;
-      if (catalogBrowser && !catalogBrowser.hidden) setCatalogBrowser(false);
+      returnToCatalogAfterOrder = Boolean(catalogBrowser && !catalogBrowser.hidden);
+      if (returnToCatalogAfterOrder) setCatalogBrowser(false);
       openOrderModal(id, { deliveryType: archaSelectionMode ? 'arca_locker' : 'delivery' });
     };
   });
@@ -646,6 +649,10 @@ function openCatalogWithLoading() {
   if (!catalogBrowser || catalogOpening) return;
   catalogOpening = true;
   setCatalogBrowser(true, { render:false });
+  // Render the full grid before revealing it. On some mobile browsers this
+  // prevents a short, half-height catalogue while the fixed viewport settles.
+  catalogBrowser.classList.add('is-opening');
+  catalogBrowser.setAttribute('aria-busy', 'true');
   if (catalogGrid) {
     catalogGrid.innerHTML = '<p class="catalog-loading" role="status"><span aria-hidden="true"></span>Открываем каталог…</p>';
   }
@@ -653,6 +660,8 @@ function openCatalogWithLoading() {
   // Yield one frame so the spinner appears before a large catalogue is drawn.
   window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
     if (!catalogBrowser.hidden) renderLaptops(filteredLaptops, false, catalogGrid);
+    catalogBrowser.classList.remove('is-opening');
+    catalogBrowser.removeAttribute('aria-busy');
     catalogOpening = false;
     if (catalogOpenRequested) {
       catalogOpenRequested = false;
@@ -830,7 +839,8 @@ function renderBookingCart() {
     // The full catalogue is a fixed overlay. Without closing it first, the
     // order form opens underneath and becomes visible only after leaving the
     // catalogue, which looks as if the button did nothing.
-    if (catalogBrowser && !catalogBrowser.hidden) setCatalogBrowser(false);
+    returnToCatalogAfterOrder = Boolean(catalogBrowser && !catalogBrowser.hidden);
+    if (returnToCatalogAfterOrder) setCatalogBrowser(false);
     openOrderModal(first.id, { deliveryType: archaSelectionMode ? 'arca_locker' : 'delivery' });
   });
   cart.querySelector('[data-clear-booking-cart]')?.addEventListener('click', () => {
@@ -1094,7 +1104,8 @@ function savePendingBooking() {
     deliveryType: deliveryTypeInput?.value || 'delivery',
     lockerAddress: selectedArchaLocation(),
     startDate: draft.startDate || '',
-    endDate: draft.endDate || ''
+    endDate: draft.endDate || '',
+    promoCode: String(userPromoInput?.value || '').trim()
   });
 }
 
@@ -1845,10 +1856,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   closeModalBtn?.addEventListener('click', closeModal);
 
   function closeModal() {
+    const returnToCatalog = returnToCatalogAfterOrder;
+    returnToCatalogAfterOrder = false;
     modal?.classList.remove('active');
     setOrderModalScrollLock(false);
     resetOrderSubmit();
     discardSelectedOrder();
+    if (returnToCatalog) {
+      clearSharedModelFromUrl();
+      openCatalogWithLoading();
+      return;
+    }
     if (clearSharedModelFromUrl()) document.getElementById('catalog')?.scrollIntoView({ behavior:'smooth', block:'start' });
   }
 

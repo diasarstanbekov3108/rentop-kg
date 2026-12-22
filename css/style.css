@@ -2420,3 +2420,6 @@ html.is-model-handoff #model-handoff{display:flex}
   .b2b-modal-close { position:sticky; z-index:5; top:8px; float:right; margin:8px 8px -46px 0; touch-action:manipulation; }
   .b2b-phone-row { grid-template-columns:1fr; }
 }
+
+/* Do not expose a partially calculated fixed catalogue on mobile. */
+.catalog-browser.is-opening { visibility:hidden; }

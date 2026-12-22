@@ -243,6 +243,70 @@ function pendingBooking() {
   }
   return null;
 }
+function clearPendingBooking() {
+  for (const storage of [window.sessionStorage, window.localStorage]) {
+    try { storage.removeItem(PENDING_BOOKING_KEY); } catch { /* no-op */ }
+  }
+}
+let pendingBookingCreation = null;
+let pendingBookingCreationKey = '';
+let pendingBookingCreationError = '';
+function pendingBookingKey(booking) {
+  return [booking?.laptopId, booking?.laptopIds?.join(','), booking?.startDate, booking?.endDate, booking?.deliveryType].join('|');
+}
+function existingPendingBookingOrder(booking) {
+  const laptopIds = new Set((Array.isArray(booking?.laptopIds) ? booking.laptopIds : [booking?.laptopId]).map(Number));
+  return cabinetOrders.find(order => laptopIds.has(Number(order?.laptop_id))
+    && String(order?.rental_start_date || '') === String(booking?.startDate || '')
+    && String(order?.rental_end_date || '') === String(booking?.endDate || '')
+    && !['cancelled', 'rejected', 'completed'].includes(String(order?.status || '')));
+}
+async function createPendingBookingFromCabinet({ retry = false } = {}) {
+  const booking = pendingBooking();
+  if (!booking?.laptopId) return;
+  const key = pendingBookingKey(booking);
+  if (pendingBookingCreation) return pendingBookingCreation;
+  if (!retry && pendingBookingCreationKey === key && pendingBookingCreationError) return;
+  pendingBookingCreationKey = key;
+  pendingBookingCreationError = '';
+  pendingBookingCreation = (async () => {
+    try {
+      const existing = existingPendingBookingOrder(booking);
+      if (existing?.id) {
+        clearPendingBooking();
+        window.location.replace(`/account?created=${encodeURIComponent(existing.id)}&open=documents`);
+        return;
+      }
+      const laptopIds = [...new Set((Array.isArray(booking.laptopIds) ? booking.laptopIds : [booking.laptopId])
+        .map(Number)
+        .filter(Number.isFinite))];
+      const response = await fetch('/api/bookings', {
+        method:'POST',
+        credentials:'same-origin',
+        headers:{ 'content-type':'application/json' },
+        body:JSON.stringify({
+          laptopId:Number(booking.laptopId),
+          laptopIds,
+          businessOrder:laptopIds.length > 3,
+          startDate:String(booking.startDate || ''),
+          endDate:String(booking.endDate || ''),
+          deliveryType:booking.deliveryType === 'arca_locker' ? 'arca_locker' : 'delivery',
+          promoCode:String(booking.promoCode || '')
+        })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.orderId) throw new Error(result.error || 'Не удалось создать заявку.');
+      clearPendingBooking();
+      window.location.replace(`/account?created=${encodeURIComponent(result.orderId)}&open=documents`);
+    } catch (error) {
+      pendingBookingCreationError = error?.message || 'Не удалось создать заявку.';
+      showRentals(cabinetOrders, '', customerProfile, supportWhatsappUrl, offerSmsConsentRequired, customerPromos, customerBenefits);
+    } finally {
+      pendingBookingCreation = null;
+    }
+  })();
+  return pendingBookingCreation;
+}
 function shouldResumeBooking() {
   return new URLSearchParams(window.location.search).get('return') === 'booking' && Boolean(pendingBooking()?.laptopId);
 }
@@ -257,8 +321,8 @@ function syncBookingReturnLoginCopy() {
   const title = String(saved.laptopTitle || 'выбранный ноутбук').trim();
   if (loginTitle) loginTitle.textContent = 'Подтвердите номер';
   if (loginCopy) loginCopy.textContent = count > 1
-    ? `Вы выбрали ${count} ноутбука. После SMS-кода откроется личный кабинет, а оформление можно будет продолжить оттуда.`
-    : `Вы выбрали «${title}». После SMS-кода откроется личный кабинет, а оформление можно будет продолжить оттуда.`;
+    ? `Вы выбрали ${count} ноутбука. После SMS-кода создадим заявку и сразу откроем загрузку документов.`
+    : `Вы выбрали «${title}». После SMS-кода создадим заявку и сразу откроем загрузку документов.`;
 }
 const archaLocation = (value) => ARCHA_LOCATIONS.find(location => location.value === value) || null;
 const isValidFullName = (value) => {
@@ -1142,7 +1206,10 @@ function showRentals(orders, phone, profile = null, whatsappUrl = '', smsRequire
   dashboardNotice.hidden = true;
   if (returningToBooking && selectedBooking) {
     dashboardNotice.hidden = false;
-    dashboardNotice.innerHTML = `<div class="cabinet-booking-handoff"><span><strong>Выбран ноутбук: ${escape(selectedLaptopTitle)}</strong><small>${hasValidProfileName ? 'Даты и способ получения сохранены. Вы в личном кабинете — вернитесь к заявке, когда будете готовы.' : 'Даты и способ получения сохранены. Сначала сохраните ФИО для договора — затем сможете продолжить оформление.'}</small></span>${hasValidProfileName ? '<button class="cabinet-action secondary" type="button" data-resume-booking>Продолжить оформление</button>' : ''}</div>`;
+    const bookingKey = pendingBookingKey(selectedBooking);
+    const bookingError = pendingBookingCreationKey === bookingKey ? pendingBookingCreationError : '';
+    dashboardNotice.innerHTML = `<div class="cabinet-booking-handoff"><span><strong>Выбран ноутбук: ${escape(selectedLaptopTitle)}</strong><small>${hasValidProfileName ? (bookingError ? escape(bookingError) : 'Создаём заявку и открываем загрузку документов…') : 'Сначала укажите фамилию и имя для договора. Затем заявка создастся автоматически и откроется загрузка документов.'}</small></span>${bookingError ? '<button class="cabinet-action secondary" type="button" data-resume-booking>Повторить создание заявки</button>' : ''}</div>`;
+    if (hasValidProfileName && !bookingError) window.queueMicrotask(() => { void createPendingBookingFromCabinet(); });
   } else if (created) {
     dashboardNotice.hidden = false;
     const createdOrder = cabinetOrders.find(order => String(order.id) === String(created));
@@ -1187,10 +1254,11 @@ function showRentals(orders, phone, profile = null, whatsappUrl = '', smsRequire
     if (restoredWorkspace) restoredWorkspace.scrollTop = workspaceScrollTop;
   }
   else if (created && autoOpenDocuments && displayedOrders.some(order => String(order.id) === String(created))) {
-    // A new booking opens its own application, but never opens the document
-    // form by itself. On a phone an unexpected form looks like the site is
-    // demanding data before the customer has chosen the next step.
     openOrderWorkspace(created);
+    // This route comes only from a newly created application. The user chose
+    // a laptop and verified the phone immediately before it, so continue to
+    // the expected next step instead of making them find the same button.
+    document.getElementById('cabinet-order-workspace')?.querySelector('[data-panel="documents"]')?.click();
     // `created` is a one-time route instruction, not a permanent cabinet
     // state. Remove it before background refreshes so «Все заявки» remains
     // a real exit from the application workspace.
@@ -1304,8 +1372,8 @@ document.addEventListener('click', event => {
   const resumeBooking = event.target.closest('[data-resume-booking]');
   if (resumeBooking) {
     resumeBooking.disabled = true;
-    resumeBooking.textContent = 'Открываем…';
-    window.location.assign('/?resume_booking=1');
+    resumeBooking.textContent = 'Создаём…';
+    void createPendingBookingFromCabinet({ retry:true });
     return;
   }
   const openOrder = event.target.closest('[data-open-order]');
