@@ -66,7 +66,7 @@ export function loadConfig(env = process.env) {
     // exact amount separately and confirms the transfer only after review.
     backupPayment: {
       providerName: String(env.BACKUP_PAYMENT_PROVIDER_NAME || 'Резервный банковский QR Rentop').trim(),
-      qrImageUrl: String(env.BACKUP_PAYMENT_QR_IMAGE_URL || `${(env.PUBLIC_APP_URL || 'https://rentop.com.kg').replace(/\/$/, '')}/assets/rentop-backup-payment-qr.jpg`).trim()
+      qrImageUrl: String(env.BACKUP_PAYMENT_QR_IMAGE_URL || `${(env.PUBLIC_APP_URL || 'https://rentop.com.kg').replace(/\/$/, '')}/assets/rentop-backup-payment-qr.png`).trim()
     },
     backendPublicUrl: env.BACKEND_PUBLIC_URL || '',
     otpProvider,

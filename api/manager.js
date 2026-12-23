@@ -7,6 +7,9 @@ import { createTelegramApi } from '../server/src/telegram.js';
 import { sendCustomerSmsOnce } from '../server/src/customer-sms.js';
 
 const COOKIE = '__Host-rentop_session';
+const COMPAT_COOKIE = 'rentop_session';
+const MANAGER_COOKIE = '__Host-rentop_manager_session';
+const MANAGER_COMPAT_COOKIE = 'rentop_manager_session';
 const allowedDocumentStates = new Set(['accepted', 'rejected']);
 const statusTransitions = Object.freeze({
   pending_review:['awaiting_payment']
@@ -215,8 +218,14 @@ export default async function handler(request, response) {
   try { config = loadConfig(); } catch { return reply(response, 503, { error:'Панель менеджера временно настраивается.' }); }
   if (!config.customerOtpHmacSecret || !/^\+?996\d{9}$/.test(config.managerPhone)) return reply(response, 503, { error:'Для панели укажите RENTOP_MANAGER_PHONE в настройках Vercel.' });
   const database = createSupabaseApi(config);
-  const raw = readCookie(request, COOKIE);
-  const session = raw ? await database.getCabinetSession(hash(config.customerOtpHmacSecret, raw)) : null;
+  // Prefer the dedicated manager token. The legacy customer cookie remains a
+  // temporary fallback for managers who signed in before the split.
+  const sessionTokens = [readCookie(request, MANAGER_COOKIE), readCookie(request, MANAGER_COMPAT_COOKIE), readCookie(request, COOKIE), readCookie(request, COMPAT_COOKIE)].filter(Boolean);
+  let session = null;
+  for (const raw of sessionTokens) {
+    const candidate = await database.getCabinetSession(hash(config.customerOtpHmacSecret, raw));
+    if (candidate && !candidate.revoked_at && new Date(candidate.expires_at) > new Date()) { session = candidate; break; }
+  }
   if (!session || session.revoked_at || new Date(session.expires_at) <= new Date() || !samePhone(session.phone, config.managerPhone)) return reply(response, 401, { error:'Войдите в кабинет с номером менеджера.', code:'MANAGER_AUTH_REQUIRED' });
   const isChiefAdmin = samePhone(session.phone, config.adminManagerPhone);
   let actionPayload = {};
@@ -340,8 +349,9 @@ export default async function handler(request, response) {
       const requestsByOrder = by(allRequests, 'order_id');
       const paymentsByOrder = by(allPayments, 'order_id');
       const supportCasesByOrder = by(allSupportCases, 'order_id');
-      const eventsByOrder = by(allOrderEvents, 'order_id');
-      const notificationsByOrder = by((allOrderEvents || []).filter(event => isCustomerNotificationEvent(event.event_type)), 'order_id');
+      const normalizedOrderEvents = (allOrderEvents || []).map(event => ({ ...event, metadata:paymentPayloadObject(event.metadata) }));
+      const eventsByOrder = by(normalizedOrderEvents, 'order_id');
+      const notificationsByOrder = by(normalizedOrderEvents.filter(event => isCustomerNotificationEvent(event.event_type)), 'order_id');
       const benefitsByPhone = by(allBenefits, 'phone');
       const returnHandoffOrders = new Set((returnHandoffEvents || []).map(event => String(event.order_id)));
       const testOrderIds = new Set((testOrderEvents || []).map(event => String(event.order_id)));
@@ -1456,7 +1466,7 @@ export default async function handler(request, response) {
       const rentalAmount = hasSeparateAmounts ? Number(payload.rentalAmount ?? defaultRentalAmount) : Math.max(0, legacyCombinedAmount - defaultDepositAmount);
       const depositAmount = hasSeparateAmounts ? Number(payload.depositAmount ?? defaultDepositAmount) : Math.min(defaultDepositAmount, legacyCombinedAmount);
       const rentalAndDepositAmount = hasSeparateAmounts ? rentalAmount + depositAmount : legacyCombinedAmount;
-      const deliveryChargeMode = order.delivery_type === 'delivery' && payload.deliveryChargeMode === 'rentop' ? 'rentop' : 'external';
+      const deliveryChargeMode = payload.deliveryChargeMode === 'rentop' ? 'rentop' : 'external';
       const deliveryFee = deliveryChargeMode === 'rentop' ? Number(payload.deliveryFee || 0) : 0;
       if (!Number.isFinite(rentalAmount) || rentalAmount < 0 || !Number.isFinite(depositAmount) || depositAmount < 0) return reply(response, 400, { error:'Укажите корректные суммы аренды и возвратного залога.' });
       if (!Number.isFinite(deliveryFee) || deliveryFee < 0 || deliveryFee > 100_000) return reply(response, 400, { error:'Укажите корректную стоимость доставки.' });
@@ -1498,7 +1508,7 @@ export default async function handler(request, response) {
       const defaultDepositAmount = groupedOrders.reduce((sum, item) => sum + Number(item.deposit_amount || 0), 0);
       const rentalAmount = Number(payload.rentalAmount ?? defaultRentalAmount);
       const depositAmount = Number(payload.depositAmount ?? defaultDepositAmount);
-      const deliveryChargeMode = order.delivery_type === 'delivery' && payload.deliveryChargeMode === 'rentop' ? 'rentop' : 'external';
+      const deliveryChargeMode = payload.deliveryChargeMode === 'rentop' ? 'rentop' : 'external';
       const deliveryFee = deliveryChargeMode === 'rentop' ? Number(payload.deliveryFee || 0) : 0;
       const amount = rentalAmount + depositAmount + deliveryFee;
       if (!Number.isFinite(rentalAmount) || rentalAmount < 0 || !Number.isFinite(depositAmount) || depositAmount < 0 || !Number.isFinite(deliveryFee) || deliveryFee < 0 || deliveryFee > 100_000 || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) return reply(response, 400, { error:'Проверьте суммы аренды, залога и доставки.' });
@@ -1587,7 +1597,7 @@ export default async function handler(request, response) {
       if (allPayments.some(item => item.purpose === 'balance' && item.status === 'awaiting_payment' && new Date(item.expires_at) > new Date())) return reply(response, 409, { error:'QR доплаты уже создан.' });
       const rentalTotal = groupedOrders.reduce((sum, item) => sum + Number(item.total_amount || 0), 0);
       const depositAmount = Number(payload.depositAmount ?? groupedOrders.reduce((sum, item) => sum + Number(item.deposit_amount || 0), 0));
-      const deliveryChargeMode = order.delivery_type === 'delivery' && payload.deliveryChargeMode === 'rentop' ? 'rentop' : 'external';
+      const deliveryChargeMode = payload.deliveryChargeMode === 'rentop' ? 'rentop' : 'external';
       const deliveryFee = deliveryChargeMode === 'rentop' ? Number(payload.deliveryFee || 0) : 0;
       const rentalBalance = Math.max(0, rentalTotal - Number(reservation.amount || 0));
       const amount = rentalBalance + depositAmount + deliveryFee;

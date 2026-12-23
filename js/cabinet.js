@@ -22,6 +22,7 @@ const paymentDialog = document.getElementById('cabinet-payment-dialog');
 const paymentDialogTitle = document.getElementById('cabinet-payment-dialog-title');
 const paymentDialogQr = document.getElementById('cabinet-payment-dialog-qr');
 const paymentDialogAmount = document.getElementById('cabinet-payment-dialog-amount');
+const paymentDialogBreakdown = document.getElementById('cabinet-payment-dialog-breakdown');
 const paymentDialogExpiry = document.getElementById('cabinet-payment-dialog-expiry');
 const paymentDialogDownload = document.getElementById('cabinet-payment-dialog-download');
 const paymentDialogHelp = document.getElementById('cabinet-payment-dialog-help');
@@ -371,6 +372,10 @@ function openPaymentDialog(payment) {
   paymentDialogQr.src = image;
   const isBackup = payment.provider === 'backup_qr';
   if (paymentDialogTitle) paymentDialogTitle.textContent = payment.purpose === 'deposit' ? 'Возвратный залог' : isBackup ? 'Резервная оплата' : 'Оплата аренды';
+  if (paymentDialogBreakdown) {
+    paymentDialogBreakdown.innerHTML = paymentBreakdownMarkup(payment);
+    paymentDialogBreakdown.hidden = !isBackup;
+  }
   if (paymentDialogHelp) paymentDialogHelp.textContent = isBackup
     ? 'Введите в банковском приложении точную сумму, указанную выше. После перевода вернитесь в заявку и прикрепите чек. Rentop подтвердит оплату только после сверки поступления.'
     : 'На другом устройстве: откройте банковское приложение → «Оплата по QR» → отсканируйте код. На этом устройстве сохраните QR как картинку и выберите её в приложении банка. На iPhone в меню выберите «Сохранить изображение», на Android — «Галерея» или «Сохранить изображение». Сумму вручную переводить не нужно.';
@@ -596,6 +601,14 @@ function paymentBreakdown(payment) {
     deliveryMode: breakdown.delivery_charge_mode || 'external'
   };
 }
+function paymentBreakdownMarkup(payment) {
+  const breakdown = paymentBreakdown(payment);
+  const amount = Number(payment?.amount || 0);
+  const rental = breakdown.hasSeparateRentalAndDeposit ? breakdown.rentalAmount : Math.max(0, amount - breakdown.deliveryFee);
+  const deposit = breakdown.hasSeparateRentalAndDeposit ? breakdown.depositAmount : 0;
+  const delivery = breakdown.deliveryMode === 'rentop' ? breakdown.deliveryFee : 0;
+  return `<div><span>Аренда</span><b>${rental.toLocaleString('ru-RU')} сом</b></div><div><span>Возвратный залог</span><b>${deposit.toLocaleString('ru-RU')} сом</b></div><div><span>Доставка</span><b>${delivery ? `${delivery.toLocaleString('ru-RU')} сом` : 'не включена'}</b></div><div class="cabinet-payment-dialog-total"><span>Итого к оплате</span><b>${amount.toLocaleString('ru-RU')} сом</b></div>`;
+}
 function paymentReceiptRows(payment, isExtension = false, order = null) {
   const breakdown = paymentBreakdown(payment);
   const items = Array.isArray(order?.group_items) ? order.group_items : [];
@@ -692,7 +705,8 @@ function paymentPanel(order) {
   const rawImage = String(payment.qr_image || payment.qr_image_with_frame || '');
   const image = rawImage && !rawImage.startsWith('data:') && !rawImage.startsWith('http') ? `data:image/png;base64,${rawImage}` : rawImage;
   const expires = dateTime(payment.expires_at, { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' });
-  return `<section class="cabinet-payment ${isBackupPayment ? 'is-backup' : ''}"><div><strong>${isDepositPayment ? 'Возвратный залог · отдельный QR' : isBackupPayment ? 'Резервный QR · оплата с ручной проверкой' : isExtension ? 'Оплата продления' : isReservationPayment ? 'Предоплата для брони' : 'Оплата аренды и залога'}</strong><span>${Number(payment.amount || 0).toLocaleString('ru-RU')} сом · до ${escape(expires)}</span></div><p>${isBackupPayment ? 'Отсканируйте QR в банковском приложении и введите точно указанную сумму. После перевода прикрепите чек: менеджер подтвердит поступление вручную.' : isReservationPayment ? 'После подтверждения этой предоплаты ноутбук будет закреплён за вами на выбранные даты. Остаток аренды и возвратный залог оплачиваются отдельным QR только перед выдачей.' : image ? 'Откройте QR, чтобы отсканировать его банковским приложением на другом устройстве или скачать картинку и загрузить её в приложение банка.' : 'QR-код ещё не сформирован. Попросите менеджера перевыпустить счёт.'}${isBackupPayment ? '' : ' Не переводите сумму вручную на другие реквизиты.'}</p>${documentNotice}${image ? `<button class="cabinet-action cabinet-payment-open" type="button" data-open-payment="${escape(order.id)}">Открыть QR для оплаты</button>` : ''}${isBackupPayment ? (backupReceipt ? '<p class="cabinet-payment-receipt-ready">✓ Чек уже прикреплён — ждём сверку.</p>' : `<button class="cabinet-action secondary" type="button" data-panel="payment-receipt" data-order="${escape(order.id)}">Я оплатил(а) — прикрепить чек</button>`) : ''}</section>`;
+  const backupBreakdown = isBackupPayment ? `<div class="cabinet-payment-breakdown">${paymentBreakdownMarkup(payment)}</div>` : '';
+  return `<section class="cabinet-payment ${isBackupPayment ? 'is-backup' : ''}"><div><strong>${isDepositPayment ? 'Возвратный залог · отдельный QR' : isBackupPayment ? 'Резервный QR · оплата с ручной проверкой' : isExtension ? 'Оплата продления' : isReservationPayment ? 'Предоплата для брони' : 'Оплата аренды и залога'}</strong><span>${Number(payment.amount || 0).toLocaleString('ru-RU')} сом · до ${escape(expires)}</span></div>${backupBreakdown}<p>${isBackupPayment ? 'Отсканируйте QR в банковском приложении и введите точно указанную сумму. После перевода прикрепите чек: менеджер подтвердит поступление вручную.' : isReservationPayment ? 'После подтверждения этой предоплаты ноутбук будет закреплён за вами на выбранные даты. Остаток аренды и возвратный залог оплачиваются отдельным QR только перед выдачей.' : image ? 'Откройте QR, чтобы отсканировать его банковским приложением на другом устройстве или скачать картинку и загрузить её в приложение банка.' : 'QR-код ещё не сформирован. Попросите менеджера перевыпустить счёт.'}${isBackupPayment ? '' : ' Не переводите сумму вручную на другие реквизиты.'}</p>${documentNotice}${image ? `<button class="cabinet-action cabinet-payment-open" type="button" data-open-payment="${escape(order.id)}">Открыть QR для оплаты</button>` : ''}${isBackupPayment ? (backupReceipt ? '<p class="cabinet-payment-receipt-ready">✓ Чек уже прикреплён — ждём сверку.</p>' : `<button class="cabinet-action secondary" type="button" data-panel="payment-receipt" data-order="${escape(order.id)}">Я оплатил(а) — прикрепить чек</button>`) : ''}</section>`;
 }
 function openReceiptPrintWindow(order) {
   if (!order) return;

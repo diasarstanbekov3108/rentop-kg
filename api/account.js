@@ -11,6 +11,11 @@ import { createTelegramApi } from '../server/src/telegram.js';
 // name, not a client-readable token.
 const COOKIE = '__Host-rentop_session';
 const COMPAT_COOKIE = 'rentop_session';
+// Manager and customer logins can be used in the same browser during a live
+// hand-off. Keep the manager token separate so a customer OTP never logs the
+// manager out of the working queue.
+const MANAGER_COOKIE = '__Host-rentop_manager_session';
+const MANAGER_COMPAT_COOKIE = 'rentop_manager_session';
 const OTP_TTL_MS = 10 * 60 * 1000;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SHORT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -477,7 +482,10 @@ export default async function handler(request, response) {
           const groupedOrders = order.order_group_id ? await database.listOrdersByGroupId(order.order_group_id).catch(() => []) : [];
           const affectedOrders = groupedOrders.length ? groupedOrders.filter(item => groupIds.some(id => String(id) === String(item.id))) : [order];
           const receivedAt = new Date().toISOString();
-          const receipt = { id:`receipt-${payment.id}`, kind, storage_path:path, file_name:fileName, content_type:contentType, byte_size:byteSize, status:'pending_review', created_at:receivedAt };
+          // Store the receipt as a real protected document as well as an audit
+          // event. The event powers the payment workflow, while the document
+          // makes the file reliably visible in the manager's Documents list.
+          const receipt = await database.registerOrderDocument({ order_id:order.id, kind, storage_path:path, file_name:fileName, content_type:contentType, byte_size:byteSize });
           await Promise.all((affectedOrders.length ? affectedOrders : [order]).map(async item => {
             await database.updateOrder(item.id, { status:'payment_review', payment_receipt_received_at:receivedAt });
             await database.createEvent({ order_id:item.id, event_type:'customer_submitted_backup_payment_receipt_from_cabinet', actor_type:'customer', metadata:{ payment_id:payment.id, payment_provider:'backup_qr', storage_path:path, file_name:fileName, content_type:contentType, byte_size:byteSize } });
@@ -800,11 +808,15 @@ export default async function handler(request, response) {
       const expected = Buffer.from(challenge.code_hash, 'hex'); const received = Buffer.from(hash(secret, `${phone}:${otp}`), 'hex');
       if (expected.length !== received.length || !timingSafeEqual(expected, received)) { await database.incrementCabinetChallenge(challenge.id, Number(challenge.attempts || 0) + 1); return json(response, 400, { error:'Неверный код. Проверьте сообщение с кодом и попробуйте снова.' }); }
       await database.consumeCabinetChallenge(challenge.id);
+      const managerScope = payload.scope === 'manager';
+      if (managerScope && String(phone).replace(/\D/g, '') !== String(config.managerPhone || '').replace(/\D/g, '')) return json(response, 403, { error:'Этот номер не имеет доступа к панели менеджера.' });
       const raw = randomBytes(32).toString('base64url');
       const sessionTtl = payload.remember === false ? SHORT_SESSION_TTL_MS : SESSION_TTL_MS;
       await database.createCabinetSession({ phone, token_hash:hash(secret, raw), expires_at:new Date(Date.now()+sessionTtl).toISOString(), user_agent:String(request.headers['user-agent'] || '').slice(0, 300), ip:clientIp(request) || null });
       const maxAge = Math.floor(sessionTtl / 1000);
-      response.setHeader('Set-Cookie', [sessionCookie(COOKIE, raw, maxAge), sessionCookie(COMPAT_COOKIE, raw, maxAge)]);
+      response.setHeader('Set-Cookie', managerScope
+        ? [sessionCookie(MANAGER_COOKIE, raw, maxAge), sessionCookie(MANAGER_COMPAT_COOKIE, raw, maxAge)]
+        : [sessionCookie(COOKIE, raw, maxAge), sessionCookie(COMPAT_COOKIE, raw, maxAge)]);
       return json(response, 200, { authenticated:true, ...(await accountData(phone)) });
     }
     return json(response, 400, { error:'Неизвестное действие.' });
