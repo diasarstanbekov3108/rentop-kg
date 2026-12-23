@@ -3,6 +3,8 @@ const dashboard = document.getElementById('manager-dashboard');
 const ordersEl = document.getElementById('manager-orders');
 const statsEl = document.getElementById('manager-stats');
 const statusEl = document.getElementById('manager-status');
+const managerHeader = document.getElementById('manager-header');
+const managerHead = document.getElementById('manager-head');
 const searchInput = document.getElementById('manager-search');
 const documentViewer = document.getElementById('manager-document-viewer');
 const documentViewerContent = document.getElementById('manager-document-viewer-content');
@@ -88,6 +90,30 @@ let mobileOrderStartAtTop = false;
 let activeLoad = null;
 const transientOrderMessages = new Map();
 let openOrderDetails = new Set();
+
+function setManagerAccessUi(isAuthenticated) {
+  document.body.classList.toggle('is-manager-authenticated', isAuthenticated);
+  if (managerSidebar) managerSidebar.hidden = !isAuthenticated;
+  if (managerHeader) managerHeader.hidden = !isAuthenticated;
+  if (managerHead) managerHead.hidden = !isAuthenticated;
+  if (!isAuthenticated) setMobileNav(false);
+}
+
+// Static HTML is deliberately restricted. Only a successful protected API
+// response may reveal the navigation, search and working queue.
+new MutationObserver(() => {
+  if (!gate.hidden) setManagerAccessUi(false);
+  else if (!dashboard.hidden) setManagerAccessUi(true);
+  else {
+    // A failed first request must leave the login available, never a blank
+    // manager shell. A successful request flips the dashboard in the same turn.
+    gate.hidden = false;
+    setManagerAccessUi(false);
+  }
+}).observe(gate, { attributes:true, attributeFilter:['hidden'] });
+new MutationObserver(() => {
+  if (!dashboard.hidden && gate.hidden) setManagerAccessUi(true);
+}).observe(dashboard, { attributes:true, attributeFilter:['hidden'] });
 let selectedOrderId = '';
 const paymentDrafts = new Map();
 const registryDrafts = new Map();
