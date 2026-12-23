@@ -668,6 +668,19 @@ export default async function handler(request, response) {
       if (!path) return reply(response, 502, { error:'Не удалось подготовить защищённый просмотр документа.' });
       return reply(response, 200, { ok:true, viewUrl:path.startsWith('http') ? path : `${config.supabaseUrl}/storage/v1${path}`, fileName:document.file_name || 'Документ', contentType:document.content_type || '' });
     }
+    if (payload.action === 'create_backup_receipt_download') {
+      const order = await database.getOrder(String(payload.orderId || ''));
+      const payment = await database.getOrderPayment(String(payload.orderId || '')).catch(() => null);
+      if (!order || !payment || payment.provider !== 'backup_qr') return reply(response, 404, { error:'Резервный платёж не найден.' });
+      const receipt = (await database.listOrderEvents(order.id)).find(event => event.event_type === 'customer_submitted_backup_payment_receipt_from_cabinet' && String(paymentPayloadObject(event.metadata).payment_id || '') === String(payment.id));
+      const metadata = paymentPayloadObject(receipt?.metadata);
+      const path = String(metadata.storage_path || '');
+      if (!path) return reply(response, 404, { error:'Прикреплённый чек не найден.' });
+      const signed = await database.createSignedDocumentDownload(path);
+      const signedPath = signed?.signedURL || signed?.signedUrl || signed?.url || '';
+      if (!signedPath) return reply(response, 502, { error:'Не удалось подготовить защищённый просмотр чека.' });
+      return reply(response, 200, { ok:true, viewUrl:signedPath.startsWith('http') ? signedPath : `${config.supabaseUrl}/storage/v1${signedPath}`, fileName:metadata.file_name || 'Чек резервной оплаты', contentType:metadata.content_type || '' });
+    }
     if (payload.action === 'send_delivery_message') {
       const order = await database.getOrder(String(payload.orderId || ''));
       const message = String(payload.message || '').trim().slice(0, 1500);

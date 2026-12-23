@@ -761,6 +761,7 @@ function render() {
     const paymentMismatch = ['confirmed','awaiting_pickup','issued','in_use'].includes(order.status) && order.payment?.status === 'awaiting_payment' ? '<p class="manager-payment-warning">Банк ещё не подтвердил этот QR. Не выдавайте ноутбук: статус заявки был изменён вручную, а оплата не зафиксирована webhook-ом.</p>' : '';
     const isBackupPayment = sharedInvoice?.provider === 'backup_qr';
     const backupReceipt = (order.events || []).find(event => event.event_type === 'customer_submitted_backup_payment_receipt_from_cabinet' && String(event?.metadata?.payment_id || '') === String(sharedInvoice?.id || ''));
+    const backupReceiptAction = backupReceipt?.metadata?.storage_path ? `<button class="secondary manager-backup-receipt-open" type="button" data-backup-receipt-view="${order.id}">Открыть чек клиента</button>` : '';
     const activeManualInvoice = hasActiveDeposit ? depositInvoice : sharedInvoice;
     const activeManualBackup = activeManualInvoice?.provider === 'backup_qr';
     const activeManualReceipt = (order.events || []).find(event => event.event_type === 'customer_submitted_backup_payment_receipt_from_cabinet' && String(event?.metadata?.payment_id || '') === String(activeManualInvoice?.id || ''));
@@ -771,7 +772,7 @@ function render() {
     const extensionReceipt = paidExtensions.length ? `<br>${paidExtensions.map(payment => `Продление: <b>+${Number(payment.amount || 0).toLocaleString('ru-RU')} сом</b> · оплачено`).join('<br>')}` : '';
     const paidDelivery = Math.max(0, Number(paymentBreakdown(order.payment).delivery_fee || 0));
     const managerReceipt = order.payment?.status === 'paid' ? `<div class="manager-request"><strong>Квитанция Rentop</strong><br>Аренда: <b>${rentalIncomeFromPayment(order.payment, order).toLocaleString('ru-RU')} сом</b> · Залог: <b>${depositFromPayment(order.payment, order).toLocaleString('ru-RU')} сом</b>${paidDelivery ? ` · Доставка: <b>${paidDelivery.toLocaleString('ru-RU')} сом</b>` : ''}<br>Оплачено: <b>${Number(order.payment.amount || 0).toLocaleString('ru-RU')} сом</b>${extensionReceipt}<br>${exactReturn}</div>` : '';
-    const paymentState = order.payment ? `<section class="manager-section"><h3>${order.payment.provider === 'backup_qr' ? 'Резервная оплата · статический QR' : 'Оплата Bakai'}</h3><div class="manager-request">${escape(order.payment.status)} · ${Number(order.payment.amount || 0).toLocaleString('ru-RU')} сом · ${escape(order.payment.operation_id || '')}${hasActivePayment ? `<button class="danger manager-payment-revoke" data-revoke-payment="${order.id}">Отозвать QR</button>` : ''}</div>${isBackupPayment ? `<p class="manager-payment-warning">${backupReceipt ? 'Чек клиента получен. Сверьте сумму и поступление в банке, затем подтвердите оплату вручную.' : 'Клиент должен оплатить точную сумму по QR и прикрепить чек. Без чека ручное подтверждение заблокировано.'}</p>` : ''}${managerReceipt}${hasActivePayment && !isBackupPayment ? '<p class="manager-payment-warning">Используйте ручное подтверждение только после проверки поступления в Bakai Business. Отзыв уберёт QR из кабинета Rentop, но не отменяет его в Банке.</p>' : ''}${paymentMismatch}</section>` : '';
+    const paymentState = order.payment ? `<section class="manager-section"><h3>${order.payment.provider === 'backup_qr' ? 'Резервная оплата · статический QR' : 'Оплата Bakai'}</h3><div class="manager-request">${escape(order.payment.status)} · ${Number(order.payment.amount || 0).toLocaleString('ru-RU')} сом · ${escape(order.payment.operation_id || '')}${hasActivePayment ? `<button class="danger manager-payment-revoke" data-revoke-payment="${order.id}">Отозвать QR</button>` : ''}</div>${isBackupPayment ? `<p class="manager-payment-warning">${backupReceipt ? 'Чек клиента получен. Сверьте сумму и поступление в банке, затем подтвердите оплату вручную.' : 'Клиент должен оплатить точную сумму по QR и прикрепить чек. Без чека ручное подтверждение заблокировано.'}</p>${backupReceiptAction}` : ''}${managerReceipt}${hasActivePayment && !isBackupPayment ? '<p class="manager-payment-warning">Используйте ручное подтверждение только после проверки поступления в Bakai Business. Отзыв уберёт QR из кабинета Rentop, но не отменяет его в Банке.</p>' : ''}${paymentMismatch}</section>` : '';
     const paidDepositOnInvoice = sharedInvoice?.status === 'paid' ? depositFromPayment(sharedInvoice, order) : 0;
     const mayCreateDeposit = isInvoiceGroupMaster && sharedInvoice?.status === 'paid' && paidDepositOnInvoice <= 0 && !hasActiveDeposit && depositInvoice?.status !== 'paid';
     const depositCollection = mayCreateDeposit
@@ -1404,6 +1405,22 @@ ordersEl?.addEventListener('change', event => {
   if (event.target.closest('[data-manager-rental-start-at], [data-manager-rental-start-reason]')) rememberManualRentalStartDraft(event.target);
 });
 ordersEl.addEventListener('click', async event => {
+  const backupReceiptView = event.target.closest('[data-backup-receipt-view]');
+  if (backupReceiptView) {
+    const original = backupReceiptView.textContent;
+    backupReceiptView.disabled = true;
+    backupReceiptView.textContent = 'Открываем…';
+    try {
+      const result = await api('POST', { action:'create_backup_receipt_download', orderId:backupReceiptView.dataset.backupReceiptView });
+      openDocumentViewer(result.viewUrl, result.fileName || 'Чек резервной оплаты', result.contentType || '');
+    } catch (error) {
+      statusEl.textContent = error.message;
+    } finally {
+      backupReceiptView.disabled = false;
+      backupReceiptView.textContent = original;
+    }
+    return;
+  }
   const paymentMode = event.target.closest('[data-payment-mode]');
   if (paymentMode) {
     const form = paymentMode.closest('[data-payment-draft]');
