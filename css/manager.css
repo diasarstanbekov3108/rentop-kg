@@ -98,7 +98,7 @@
 .manager-payment-create[data-payment-draft]>h4,.manager-payment-create[data-payment-draft]>p,.manager-payment-create[data-payment-draft]>small,.manager-payment-create[data-payment-draft]>button,.manager-payment-create[data-payment-draft]>details{grid-column:1/-1;margin:0}
 .manager-payment-create[data-payment-draft] input,.manager-payment-create[data-payment-draft] select{width:100%;min-width:0;box-sizing:border-box}
 .manager-payment-create[data-payment-draft]>button{min-height:44px}
-.manager-backup-receipt-open{margin-top:9px}
+.manager-workflow-actions .manager-backup-receipt-open{margin:0}
 .manager-payment-mode-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:5px;border:1px solid rgba(62,139,174,.48);border-radius:12px;background:#071827}.manager-payment-mode-switch button{min-height:42px;padding:8px;border:1px solid transparent;border-radius:8px;background:transparent;color:#a9c8d6;font:800 11px/1.25 Manrope;cursor:pointer}.manager-payment-mode-switch button.is-active{border-color:rgba(82,211,242,.75);background:#0f4258;color:#e7fbff;box-shadow:0 0 0 1px rgba(81,209,241,.13) inset}.manager-payment-mode-note{margin:0;padding:10px 11px;border:1px solid rgba(65,148,186,.35);border-radius:10px;background:#092136;color:#b8d5e2;font:600 11px/1.45 Manrope}.manager-locker-disclosure{margin:8px 0}.manager-locker-disclosure[open]{padding-bottom:10px!important}.manager-locker-disclosure[open]>summary{margin-bottom:8px}
 @media(max-width:520px){.manager-payment-mode-switch{grid-template-columns:1fr}.manager-payment-mode-switch button{min-height:39px}}
 .manager-payment-create[data-payment-draft]>details{border-top:1px solid #35627d;padding-top:14px}
