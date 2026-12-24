@@ -765,8 +765,8 @@ function render() {
     const activeManualInvoice = hasActiveDeposit ? depositInvoice : sharedInvoice;
     const activeManualBackup = activeManualInvoice?.provider === 'backup_qr';
     const activeManualReceipt = (order.events || []).find(event => event.event_type === 'customer_submitted_backup_payment_receipt_from_cabinet' && String(event?.metadata?.payment_id || '') === String(activeManualInvoice?.id || ''));
-    const manualPaymentAction = activeManualInvoice?.status === 'awaiting_payment' && new Date(activeManualInvoice.expires_at) > new Date() && (!activeManualBackup || activeManualReceipt)
-      ? `<button class="secondary manager-payment-manual" data-manual-payment="${order.id}" data-payment-provider="${escape(activeManualInvoice.provider || 'bakai')}">${activeManualBackup ? 'Подтвердить после сверки чека' : 'Подтвердить оплату вручную'}</button>` : '';
+    const manualPaymentAction = activeManualInvoice?.status === 'awaiting_payment' && new Date(activeManualInvoice.expires_at) > new Date() && (!activeManualBackup || activeManualReceipt || isChiefAdmin)
+      ? `<button class="secondary manager-payment-manual" data-manual-payment="${order.id}" data-payment-provider="${escape(activeManualInvoice.provider || 'bakai')}" data-without-receipt="${activeManualBackup && !activeManualReceipt ? '1' : '0'}" data-payment-amount="${Number(activeManualInvoice.amount || 0)}">${activeManualBackup && !activeManualReceipt ? 'Оплата уже получена — подтвердить' : activeManualBackup ? 'Подтвердить после сверки чека' : 'Подтвердить оплату вручную'}</button>` : '';
     const exactReturn = order.rental_ends_at ? `Вернуть до: <b>${escape(bishkekMoment(order.rental_ends_at))}</b> (Бишкек).` : 'Точное время возврата появится после фактического подтверждения получения клиентом.';
     const paidExtensions = (order.payments || []).filter(payment => payment.purpose === 'extension' && payment.status === 'paid');
     const extensionReceipt = paidExtensions.length ? `<br>${paidExtensions.map(payment => `Продление: <b>+${Number(payment.amount || 0).toLocaleString('ru-RU')} сом</b> · оплачено`).join('<br>')}` : '';
@@ -1729,10 +1729,11 @@ ordersEl.addEventListener('click', async event => {
     successMessage = 'QR отозван из кабинета клиента. При необходимости можно создать новый счёт.';
   } else if (manualPayment) {
     const backup = manualPayment.dataset.paymentProvider === 'backup_qr';
-    const reference = window.prompt(backup ? 'Сверьте чек с поступлением в банке. Введите ID операции или служебную пометку для журнала:' : 'Проверьте поступление в Bakai Business. Введите ID банковской операции или служебную пометку для журнала:');
+    const withoutReceipt = manualPayment.dataset.withoutReceipt === '1';
+    const reference = window.prompt(withoutReceipt ? 'Проверьте поступление аренды и залога в банке. Укажите номера операций или подробную служебную пометку для журнала:' : backup ? 'Сверьте чек с поступлением в банке. Введите ID операции или служебную пометку для журнала:' : 'Проверьте поступление в Bakai Business. Введите ID банковской операции или служебную пометку для журнала:');
     if (!reference?.trim()) return;
-    if (!window.confirm('Подтвердить оплату вручную? QR исчезнет у клиента, а заявка перейдёт к подготовке выдачи.')) return;
-    payload = { action:'confirm_bakai_payment_manually', orderId:manualPayment.dataset.manualPayment, reference:reference.trim() };
+    if (!window.confirm(`Подтвердить вручную поступление ${Number(manualPayment.dataset.paymentAmount || 0).toLocaleString('ru-RU')} сом${withoutReceipt ? ' без чека в кабинете' : ''}? QR исчезнет у клиента, заявка перейдёт к подготовке выдачи.`)) return;
+    payload = { action:'confirm_bakai_payment_manually', orderId:manualPayment.dataset.manualPayment, reference:reference.trim(), confirmWithoutReceipt:withoutReceipt };
     successMessage = 'Оплата подтверждена вручную и зафиксирована в журнале.';
   } else if (correctPaymentAccounting) {
     const card = correctPaymentAccounting.closest('.manager-order');

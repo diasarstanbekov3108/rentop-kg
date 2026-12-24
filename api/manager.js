@@ -1739,9 +1739,13 @@ export default async function handler(request, response) {
       if (!order) return reply(response, 404, { error:'Заявка не найдена.' });
       const payment = await database.getOrderPayment(order.id).catch(() => null);
       if (!payment || payment.status !== 'awaiting_payment') return reply(response, 409, { error:'Для этой заявки нет активного QR-счёта, ожидающего оплаты.' });
+      let confirmedWithoutReceipt = false;
       if (payment.provider === 'backup_qr') {
         const receipt = (await database.listOrderEvents(order.id)).find(event => event.event_type === 'customer_submitted_backup_payment_receipt_from_cabinet' && String(paymentPayloadObject(event.metadata).payment_id || '') === String(payment.id));
-        if (!receipt) return reply(response, 409, { error:'Сначала дождитесь чека от клиента по резервному QR. Подтверждать оплату без чека нельзя.' });
+        if (!receipt) {
+          if (!isChiefAdmin || payload.confirmWithoutReceipt !== true) return reply(response, 409, { error:'Чек в кабинете отсутствует. Подтвердить проверенное поступление без чека может только главный администратор.' });
+          confirmedWithoutReceipt = true;
+        }
       }
       const reference = String(payload.reference || '').trim().slice(0, 200);
       if (reference.length < 3) return reply(response, 400, { error:'Укажите номер банковской операции или понятную служебную пометку.' });
@@ -1749,7 +1753,7 @@ export default async function handler(request, response) {
       const updatedPayment = await database.updateOrderPayment(payment.id, {
         status:'paid',
         bank_transaction_id:reference,
-        bank_payload:{ ...paymentPayloadObject(payment.bank_payload), manual_confirmation:{ source:'manager_manual_confirmation', reference } },
+        bank_payload:{ ...paymentPayloadObject(payment.bank_payload), manual_confirmation:{ source:'manager_manual_confirmation', reference, confirmed_without_receipt:confirmedWithoutReceipt, manager_phone:session.phone } },
         paid_at:now
       });
       let updatedOrder = order;
@@ -1778,13 +1782,13 @@ export default async function handler(request, response) {
             const reserved = await database.updateOrder(item.id, { status:'reserved', reservation_amount:Number(payment.amount || 0), reservation_paid_at:now, reservation_balance_due_at:`${item.rental_start_date}T00:00:00+06:00`, payment_channel:payment.provider === 'backup_qr' ? 'backup_qr_manual_review' : 'bakai_manual_review', payment_receipt_received_at:now, payment_confirmed_at:now, hold_expires_at:null });
             if (String(item.id) === String(order.id)) updatedOrder = reserved || item;
           } else if (payment.purpose === 'deposit' && item.status === 'payment_review') {
-            const confirmed = await database.updateOrder(item.id, { status:'confirmed', payment_channel:payment.provider === 'backup_qr' ? 'backup_qr_manual_review' : 'bakai_manual_review', payment_receipt_received_at:now, payment_confirmed_at:now, hold_expires_at:null });
+            const confirmed = await database.updateOrder(item.id, { status:'confirmed', payment_channel:payment.provider === 'backup_qr' ? 'backup_qr_manual_review' : 'bakai_manual_review', ...(confirmedWithoutReceipt ? {} : { payment_receipt_received_at:now }), payment_confirmed_at:now, hold_expires_at:null });
             if (String(item.id) === String(order.id)) updatedOrder = confirmed || item;
-          } else if (payment.purpose !== 'reservation' && ['awaiting_payment','reserved'].includes(item.status)) {
-            const confirmed = await database.updateOrder(item.id, { status:'confirmed', payment_channel:payment.provider === 'backup_qr' ? 'backup_qr_manual_review' : 'bakai_manual_review', payment_receipt_received_at:now, payment_confirmed_at:now, hold_expires_at:null });
+          } else if (payment.purpose !== 'reservation' && ['awaiting_payment','payment_review','reserved'].includes(item.status)) {
+            const confirmed = await database.updateOrder(item.id, { status:'confirmed', payment_channel:payment.provider === 'backup_qr' ? 'backup_qr_manual_review' : 'bakai_manual_review', ...(confirmedWithoutReceipt ? {} : { payment_receipt_received_at:now }), payment_confirmed_at:now, hold_expires_at:null });
             if (String(item.id) === String(order.id)) updatedOrder = confirmed || item;
           }
-          await database.createEvent({ order_id:item.id, event_type:payment.provider === 'backup_qr' ? 'backup_qr_payment_manually_confirmed_from_web' : payment.purpose === 'reservation' ? 'bakai_reservation_manually_confirmed_from_web' : 'bakai_payment_manually_confirmed_from_web', actor_type:'manager', metadata:{ operation_id:payment.operation_id, reference, amount:payment.amount, purpose:payment.purpose || 'rental', provider:payment.provider || 'bakai', order_group_id:groupId || null, order_ids:paidOrders.map(grouped => grouped.id) } }).catch(error => console.error('Manual payment audit event failed:', error.message));
+          await database.createEvent({ order_id:item.id, event_type:payment.provider === 'backup_qr' ? 'backup_qr_payment_manually_confirmed_from_web' : payment.purpose === 'reservation' ? 'bakai_reservation_manually_confirmed_from_web' : 'bakai_payment_manually_confirmed_from_web', actor_type:'manager', metadata:{ operation_id:payment.operation_id, reference, amount:payment.amount, purpose:payment.purpose || 'rental', provider:payment.provider || 'bakai', confirmed_without_receipt:confirmedWithoutReceipt, manager_phone:session.phone, order_group_id:groupId || null, order_ids:paidOrders.map(grouped => grouped.id) } }).catch(error => console.error('Manual payment audit event failed:', error.message));
         }
       }
       await notifyCustomerPaymentConfirmed(config, database, updatedOrder, updatedPayment);
