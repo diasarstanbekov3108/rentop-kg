@@ -1115,6 +1115,31 @@ export default async function handler(request, response) {
       await notifyCustomerRentalCompleted(config, database, updated);
       return reply(response, 200, { ok:true, order:updated, message:'Приём ноутбука и акт зафиксированы. Аренда завершена.' });
     }
+    if (payload.action === 'change_paid_handoff') {
+      const order = await database.getOrder(String(payload.orderId || ''));
+      if (!order || order.status !== 'confirmed') return reply(response, 409, { error:'Изменить получение можно после оплаты и до начала выдачи. Обновите заявку.' });
+      if (order.order_group_id) return reply(response, 409, { error:'Для заказа из нескольких ноутбуков согласуйте изменение через поддержку: способ получения нужно изменить для всего заказа.' });
+      const payments = await database.listOrderPayments(order.id);
+      if (!payments.some(payment => payment.status === 'paid' && ['rental','balance'].includes(payment.purpose || 'rental'))) return reply(response, 409, { error:'Сначала проверьте подтверждённую оплату аренды.' });
+      const method = String(payload.method || '');
+      const address = String(payload.address || '').trim().replace(/\s+/g, ' ').slice(0, 500);
+      const preferredTime = String(payload.preferredTime || '').trim().replace(/\s+/g, ' ').slice(0, 200);
+      if (!['pickup','delivery','arca_locker'].includes(method)) return reply(response, 400, { error:'Выберите способ получения.' });
+      if (address.length < 8) return reply(response, 400, { error:'Укажите полный адрес выдачи, доставки или постамата.' });
+      if (method !== 'arca_locker' && preferredTime.length < 3) return reply(response, 400, { error:'Укажите согласованное время получения.' });
+      const patch = { delivery_type:method, locker_status:method === 'arca_locker' ? 'pending' : 'none', delivery_dispatch_mode:null, delivery_dispatched_at:null, locker_address:method === 'arca_locker' ? address : null, ...(method === 'arca_locker' ? {} : { delivery_address:address, delivery_preferred_time:preferredTime }) };
+      const updated = await database.updateOrder(order.id, patch);
+      await database.createEvent({ order_id:order.id, event_type:'manager_changed_paid_handoff_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone, previous_method:order.delivery_type, previous_delivery_address:order.delivery_address || null, previous_locker_address:order.locker_address || null, method, address, preferred_time:preferredTime || null } });
+      return reply(response, 200, { ok:true, order:updated, message:'Способ получения изменён. Оплата не менялась; сообщите клиенту новые условия.' });
+    }
+    if (payload.action === 'mark_self_pickup_ready') {
+      const order = await database.getOrder(String(payload.orderId || ''));
+      if (!order || order.status !== 'confirmed' || order.delivery_type !== 'pickup') return reply(response, 409, { error:'Самовывоз доступен после оплаты и выбора способа получения.' });
+      if (String(order.delivery_address || '').trim().length < 8) return reply(response, 409, { error:'Сначала укажите адрес выдачи.' });
+      const updated = await database.updateOrder(order.id, { status:'awaiting_pickup', locker_status:'none' });
+      await database.createEvent({ order_id:order.id, event_type:'manager_marked_self_pickup_ready_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone } });
+      return reply(response, 200, { ok:true, order:updated, message:'Самовывоз подготовлен. Клиент подтвердит получение после фактической передачи.' });
+    }
     if (payload.action === 'prepare_archa_handoff') {
       const order = await database.getOrder(String(payload.orderId || ''));
       if (!order || order.delivery_type !== 'arca_locker') return reply(response, 400, { error:'Эта заявка не использует ARCHA POINT.' });

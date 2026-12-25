@@ -647,6 +647,7 @@ function rentalDiscountDetails(order) {
   };
 }
 function deliveryReceiptDetails(order, breakdown) {
+  if (order.delivery_type === 'pickup') return { method:'Самовывоз по согласованию', charge:'' };
   if (order.delivery_type === 'arca_locker') {
     return {
       method: order.locker_address ? `ARCHA POINT 24/7 · ${order.locker_address}` : 'ARCHA POINT 24/7',
@@ -760,10 +761,10 @@ function topikGuideContent(order) {
     pending_review: ['Топик: ждём документы', 'Загрузите четыре документа в заявке. После проверки менеджер подготовит защищённый QR-счёт.'],
     awaiting_payment: ['Топик: следующий шаг — оплата', 'Откройте QR-счёт только в личном кабинете Rentop. После подтверждения банка статус обновится здесь.'],
     payment_review: ['Топик: проверяем оплату', 'Банк передал информацию о платеже. Не оплачивайте счёт повторно — следующий статус появится здесь.'],
-    confirmed: ['Топик: выдача готовится', order.delivery_type === 'delivery' ? 'Менеджер согласует точный интервал и стоимость доставки. Указанное вами время — ориентир.' : 'Rentop передаёт заявку в ARCHA POINT. Дождитесь статуса о готовности ячейки.'],
+    confirmed: ['Топик: выдача готовится', order.delivery_type === 'pickup' ? 'Самовывоз согласован. Дождитесь готовности ноутбука и уточните время с Rentop.' : order.delivery_type === 'delivery' ? 'Менеджер согласует точный интервал и стоимость доставки. Указанное вами время — ориентир.' : 'Rentop передаёт заявку в ARCHA POINT. Дождитесь статуса о готовности ячейки.'],
     awaiting_archa_reservation: ['Топик: создаём отправление', 'Rentop оформляет выдачу в ARCHA POINT. Пока не приезжайте к постамату — дождитесь закладки и кода.'],
     awaiting_locker_loading: ['Топик: закладываем ноутбук', 'Менеджер помещает ноутбук и комплект в постамат. После готовности придёт код доступа.'],
-    awaiting_pickup: ['Топик: получите ноутбук и снимите видео', order.delivery_type === 'delivery' ? 'Подтверждайте получение только после передачи ноутбука. Сначала снимите короткое видео комплекта.' : 'Следуйте инструкции с кодом ARCHA POINT, снимите видео и только потом подтвердите получение.'],
+    awaiting_pickup: ['Топик: получите ноутбук и снимите видео', order.delivery_type === 'pickup' ? 'Заберите ноутбук по согласованному адресу, снимите видео и подтвердите получение после передачи.' : order.delivery_type === 'delivery' ? 'Подтверждайте получение только после передачи ноутбука. Сначала снимите короткое видео комплекта.' : 'Следуйте инструкции с кодом ARCHA POINT, снимите видео и только потом подтвердите получение.'],
     issued: ['Топик: подтвердите получение', 'Проверьте ноутбук и комплект, прикрепите короткое видео и подтвердите получение только после фактической передачи.'],
     in_use: ['Топик: аренда активна', 'Здесь можно продлить срок или оформить возврат. Перед возвратом заранее выберите удобный способ передачи.'],
     awaiting_return_reservation: ['Топик: готовим возврат', 'Следуйте выбранному способу возврата. Не передавайте ноутбук курьеру и не идите к постамату до инструкции Rentop.'],
@@ -892,8 +893,14 @@ function actionPanel(order) {
     return `<section class="cabinet-documents-cta"><strong>Документы приняты</strong><p>Менеджер завершает сверку данных для договора. Защищённый счёт появится здесь только после этой проверки.</p>${documentSummary(order)}</section><section class="cabinet-reservation-hint"><strong>Нужно зафиксировать ноутбук заранее?</strong><p>Нажмите кнопку — менеджер получит отдельный запрос на QR предоплаты для брони именно этой заявки и выбранных дат. Полный счёт при этом не создаётся.</p>${reservationAction}</section>${managerReplacementOffer}${modelChange}<div class="cabinet-actions"><button class="cabinet-action ghost" data-panel="support" data-order="${order.id}">Уточнить статус</button>${whatsapp}</div>`;
   }
   if (order.replacement_exchange_status === 'awaiting_exchange' && order.replacement_pending_laptop_id) return `${documents}<section class="cabinet-pickup-flow"><strong>Замена ноутбука согласована</strong><p>Оплата и срок аренды уже зафиксированы. Rentop согласует физическую передачу старого и нового ноутбуков; аренда продолжится без повторной подачи документов.</p><p>Не передавайте текущий ноутбук без согласованного способа и времени обмена.</p><div class="cabinet-actions"><button class="cabinet-action ghost" data-panel="support" data-order="${order.id}">Уточнить передачу</button>${whatsapp}</div></section>`;
+  if (order.delivery_type === 'pickup' && order.status === 'confirmed') return `${documents}<section class="cabinet-pickup-flow"><strong>Самовывоз согласован</strong><p>Адрес: <b>${escape(order.delivery_address || 'уточняется')}</b>. Время: ${escape(order.delivery_preferred_time || 'по согласованию')}. Дождитесь подтверждения готовности ноутбука от Rentop. Срок аренды ещё не начался.</p><div class="cabinet-actions"><button class="cabinet-action ghost" data-panel="support" data-order="${order.id}">Уточнить получение</button>${whatsapp}</div></section>`;
   if (order.delivery_type === 'delivery' && order.status === 'confirmed') return `${documents}<section class="cabinet-pickup-flow"><strong>Оплата подтверждена</strong><p>Менеджер согласует с вами точное время и отдельную стоимость платной доставки по адресу из заявки. Срок аренды ещё не начался.</p><div class="cabinet-actions"><button class="cabinet-action ghost" data-panel="support" data-order="${order.id}">Уточнить доставку</button>${whatsapp}</div></section>`;
   if (order.status === 'awaiting_pickup') {
+    if (order.delivery_type === 'pickup') {
+      const issueVideo = (order.documents || []).find(document => document.kind === 'issue_video' && document.status !== 'rejected');
+      const action = issueVideo ? `<button class="cabinet-action" data-confirm-pickup="${order.id}">Видео отправлено — подтвердить получение</button>` : `<button class="cabinet-action" data-panel="issue-video" data-order="${order.id}">Прикрепить видео получения</button>`;
+      return `${documents}<section class="cabinet-pickup-flow is-ready"><div><strong>Ноутбук готов к самовывозу</strong><span>Адрес: ${escape(order.delivery_address || 'уточняется')} · ${escape(order.delivery_preferred_time || 'время по согласованию')}</span></div><p>После фактической передачи осмотрите комплект, снимите видео ноутбука и зарядки, прикрепите его и подтвердите получение. Срок аренды начнётся после подтверждения.</p><div class="cabinet-actions">${action}<button class="cabinet-action ghost" data-panel="support" data-order="${order.id}">Уточнить получение</button>${whatsapp}</div></section>`;
+    }
     if (order.delivery_type === 'delivery') {
       const issueVideo = (order.documents || []).find(document => document.kind === 'issue_video' && document.status !== 'rejected');
       const primary = issueVideo

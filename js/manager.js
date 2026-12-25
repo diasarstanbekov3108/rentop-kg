@@ -126,9 +126,10 @@ function rememberManagerCardUi() {
     const previous = managerCardUi.get(id) || {};
     const delivery = card.querySelector('[data-delivery-dispatch-mode]');
     const message = card.querySelector('[data-delivery-client-message]');
+    const handoff = card.querySelector('[data-handoff-method]');
     const details = { ...(previous.details || {}) };
     managerCardDetailsSelectors.forEach(selector => { const node = card.querySelector(selector); if (node) details[selector] = node.open; });
-    managerCardUi.set(id, { ...previous, deliveryMode:delivery?.value ?? previous.deliveryMode, deliveryMessage:message?.value ?? previous.deliveryMessage, details });
+    managerCardUi.set(id, { ...previous, deliveryMode:delivery?.value ?? previous.deliveryMode, deliveryMessage:message?.value ?? previous.deliveryMessage, handoffMethod:handoff?.value ?? previous.handoffMethod, details });
   });
 }
 
@@ -140,6 +141,8 @@ function restoreManagerCardUi() {
     if (delivery && state.deliveryMode) delivery.value = state.deliveryMode;
     const message = card.querySelector('[data-delivery-client-message]');
     if (message && state.deliveryMessage != null) message.value = state.deliveryMessage;
+    const handoff = card.querySelector('[data-handoff-method]');
+    if (handoff && state.handoffMethod) handoff.value = state.handoffMethod;
     managerCardDetailsSelectors.forEach(selector => { const node = card.querySelector(selector); if (node && typeof state.details?.[selector] === 'boolean') node.open = state.details[selector]; });
   });
 }
@@ -222,7 +225,7 @@ const isFreshOrder = order => order?.status === 'pending_review';
 const docLabel = kind => ({ identity:'Документ', identity_front:'Документ — лицевая сторона', identity_back:'Документ — обратная сторона', selfie:'Селфи', supporting:'Подтверждение', issue_video:'Видео до получения', return_video:'Видео возврата', archa_return_qr:'QR-код возврата ARCHA POINT', benefit_proof:'Льготный документ', payment_receipt:'Чек резервной оплаты' }[kind] || 'Документ');
 const benefitLabel = kind => ({ student:'Студент', pensioner:'Пенсионер', disability:'Инвалидность / ОВЗ' }[kind] || kind);
 const archaLocations = ['Bishkek Park — Киевская улица, 148, этаж B2','Гипермаркет «Азия» — ул. Максима Горького, 1/2а','ТЦ DK — ул. Нуркамала Жетикашкаевой, 29','ТРЦ Tommi Mall — ул. Аалы Токомбаева, 17/2'];
-const deliveryLabel = order => order.delivery_type === 'arca_locker' ? 'ARCHA POINT 24/7' : order.delivery_type === 'delivery' ? 'Доставка курьером' : order.delivery_type === 'pickup' ? 'Архивный способ получения' : 'Уточняется';
+const deliveryLabel = order => order.delivery_type === 'arca_locker' ? 'ARCHA POINT 24/7' : order.delivery_type === 'delivery' ? 'Доставка курьером' : order.delivery_type === 'pickup' ? 'Самовывоз по согласованию' : 'Уточняется';
 const nextAction = order => {
   if (order.status === 'pending_review') return { next:'awaiting_payment', label:'Подтвердить сверку и перейти к выставлению оплаты' };
   return null;
@@ -904,8 +907,10 @@ function render() {
         : `<section class="manager-return-acceptance"><h3>Приёмка возврата</h3><p>Сначала откройте и примите видео возврата клиента. После этого здесь появится поле осмотра и кнопка формирования акта.</p></section>`)
       : '';
     const archiveDraftAction = order.status === 'draft' ? `<section class="manager-section"><p>Документы ещё не присланы. Черновик не попадает в «В работе» и вернётся туда автоматически после загрузки файлов.</p>${order.draft_archived_at ? '<small>Отложено до документов.</small>' : `<button class="secondary" data-archive-draft="${order.id}">Отложить до документов</button>`}</section>` : '';
-    const workflowActions = `${pending ? `<button class="secondary" data-reject-all="${order.id}">Отклонить все с причиной</button>` : ''}${archiveDraftAction}${extensionAction}${exchangeAction}${paymentAction}${backupReceiptAction}${manualPaymentAction}${archaControls(order)}${deliveryControls(order)}${paymentReadiness}${action && !depositBlocksAdvance ? `<button data-order-action="advance" data-order="${order.id}" data-next-status="${action.next}">${action.label}</button>` : ''}`;
-    const deliveryDetails = order.delivery_type === 'delivery' && (order.delivery_address || order.delivery_preferred_time) ? `<br><small>${escape(order.delivery_address || 'Адрес уточняется')} · ${escape(order.delivery_preferred_time || 'время уточняется')}</small>` : order.locker_address ? `<br><small>${escape(order.locker_address)}</small>` : '';
+    const changeHandoff = order.status === 'confirmed' ? `<div class="manager-handoff-change"><label>Изменить способ получения<select data-handoff-method><option value="">Выберите способ</option><option value="pickup">Самовывоз со склада</option><option value="delivery">Доставка курьером</option><option value="arca_locker">ARCHA POINT</option></select></label><p>Сначала согласуйте с клиентом место и время. Если ноутбук находится в постамате, сначала обеспечьте его фактическое извлечение.</p><button class="secondary" type="button" data-change-paid-handoff="${order.id}">Изменить получение</button></div>` : '';
+    const pickupAction = order.delivery_type === 'pickup' && order.status === 'confirmed' ? `<div class="manager-request"><strong>Самовывоз со склада</strong><br>${escape(order.delivery_address || 'Адрес уточняется')} · ${escape(order.delivery_preferred_time || 'время уточняется')}<p>Когда ноутбук физически доступен для выдачи, откройте клиенту подтверждение получения.</p><button class="secondary" type="button" data-self-pickup-ready="${order.id}">Ноутбук готов к самовывозу</button></div>` : order.delivery_type === 'pickup' && order.status === 'awaiting_pickup' ? '<div class="manager-request">Самовывоз подготовлен. Клиент должен снять видео и подтвердить получение после фактической передачи ноутбука.</div>' : '';
+    const workflowActions = `${pending ? `<button class="secondary" data-reject-all="${order.id}">Отклонить все с причиной</button>` : ''}${archiveDraftAction}${extensionAction}${exchangeAction}${paymentAction}${backupReceiptAction}${manualPaymentAction}${changeHandoff}${pickupAction}${archaControls(order)}${deliveryControls(order)}${paymentReadiness}${action && !depositBlocksAdvance ? `<button data-order-action="advance" data-order="${order.id}" data-next-status="${action.next}">${action.label}</button>` : ''}`;
+    const deliveryDetails = ['delivery','pickup'].includes(order.delivery_type) && (order.delivery_address || order.delivery_preferred_time) ? `<br><small>${escape(order.delivery_address || 'Адрес уточняется')} · ${escape(order.delivery_preferred_time || 'время уточняется')}</small>` : order.locker_address ? `<br><small>${escape(order.locker_address)}</small>` : '';
     const orderIndex = list.findIndex(item => String(item.id) === String(order.id));
     const isSelected = String(order.id) === String(selectedOrderId);
     const previous = list[orderIndex - 1];
@@ -1439,6 +1444,27 @@ ordersEl?.addEventListener('change', event => {
   if (event.target.closest('[data-manager-rental-start-at], [data-manager-rental-start-reason]')) rememberManualRentalStartDraft(event.target);
 });
 ordersEl.addEventListener('click', async event => {
+  const changeHandoff = event.target.closest('[data-change-paid-handoff]');
+  const pickupReady = event.target.closest('[data-self-pickup-ready]');
+  if (changeHandoff || pickupReady) {
+    const target = changeHandoff || pickupReady;
+    const orderId = target.dataset.changePaidHandoff || target.dataset.selfPickupReady;
+    let payload = { action:'mark_self_pickup_ready', orderId };
+    if (changeHandoff) {
+      const method = target.closest('.manager-handoff-change')?.querySelector('[data-handoff-method]')?.value;
+      if (!method) { statusEl.textContent = 'Выберите способ получения.'; return; }
+      const address = window.prompt(method === 'pickup' ? 'Укажите согласованный с клиентом адрес самовывоза:' : method === 'delivery' ? 'Укажите согласованный адрес доставки:' : 'Укажите полный адрес выбранного постамата ARCHA POINT:');
+      if (!address?.trim()) return;
+      const preferredTime = method === 'arca_locker' ? '' : window.prompt('Укажите согласованное время получения:');
+      if (method !== 'arca_locker' && !preferredTime?.trim()) return;
+      if (!window.confirm('Изменить способ получения? Оплата и сумма счёта останутся прежними. Если ноутбук в постамате, сначала обеспечьте его извлечение.')) return;
+      payload = { action:'change_paid_handoff', orderId, method, address:address.trim(), preferredTime:preferredTime?.trim() || '' };
+    } else if (!window.confirm('Ноутбук физически доступен для самовывоза по указанному адресу? Аренда начнётся после подтверждения получения клиентом.')) return;
+    target.disabled = true;
+    try { const result = await api('POST', payload); statusEl.textContent = result.message; await load(true); statusEl.textContent = result.message; }
+    catch (error) { statusEl.textContent = error.message; target.disabled = false; }
+    return;
+  }
   const backupReceiptView = event.target.closest('[data-backup-receipt-view]');
   if (backupReceiptView) {
     const original = backupReceiptView.textContent;

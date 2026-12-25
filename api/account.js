@@ -34,7 +34,7 @@ function hash(secret, value) { return createHmac('sha256', secret).update(value)
 function code() { return String(randomInt(100000, 1_000_000)); }
 function clientIp(request) { return String(request.headers['x-forwarded-for'] || '').split(',')[0].trim(); }
 function allowOrigin(request, response) { const origin = request.headers.origin; if (origin && /^https:\/\/(?:[a-z0-9-]+\.)?rentop(?:\.com\.kg|-[-a-z0-9]+\.vercel\.app)$/i.test(origin)) response.setHeader('Access-Control-Allow-Origin', origin); response.setHeader('Vary', 'Origin'); }
-function label(delivery) { return ({ arca_locker:'ARCHA POINT 24/7', delivery:'Доставка курьером', pickup:'Архивный способ получения' }[delivery] || 'Уточняется'); }
+function label(delivery) { return ({ arca_locker:'ARCHA POINT 24/7', delivery:'Доставка курьером', pickup:'Самовывоз по согласованию' }[delivery] || 'Уточняется'); }
 function addDays(isoDate, days) { const date = new Date(`${isoDate}T00:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); }
 function todayInBishkek() { const parts = new Intl.DateTimeFormat('en-US', { timeZone:'Asia/Bishkek', year:'numeric', month:'2-digit', day:'2-digit' }).formatToParts(new Date()); const value = Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value])); return `${value.year}-${value.month}-${value.day}`; }
 function normalizeInternationalContactPhone(phone) {
@@ -610,6 +610,7 @@ export default async function handler(request, response) {
         const pickupReady = order.status === 'awaiting_pickup' && (
           (order.delivery_type === 'arca_locker' && ['access_sent','loaded'].includes(String(order.locker_status || '')))
           || (order.delivery_type === 'delivery' && String(order.locker_status || '') === 'delivery_dispatched')
+          || (order.delivery_type === 'pickup' && String(order.locker_status || '') === 'none')
         );
         if (!pickupReady) return json(response, 409, { error:'Подтверждение доступно после готовности выдачи: закладки в постамат или согласованной передачи курьеру.' });
         const evidence = await database.listOrderDocuments(order.id);
