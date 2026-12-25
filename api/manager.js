@@ -331,7 +331,7 @@ export default async function handler(request, response) {
         database.listLaptopsByIds(orders.map(order => order.laptop_id)).catch(() => []),
         database.listOrderDocumentsForOrders(orderIds).catch(() => []),
         database.listCustomerRequestsForOrders(orderIds).catch(() => []),
-        database.listOrderPaymentsForOrders(orderIds).catch(() => []),
+        database.listOrderPaymentsForOrders(orderIds),
         database.listOrderSupportCasesForOrders(orderIds).catch(() => []),
         database.listOrdersWithEvent(orderIds, 'manager_prepared_archa_return_handoff_from_web').catch(() => []),
         database.listOrdersWithEvent(orderIds, 'chief_admin_marked_test_order_from_web').catch(() => []),
@@ -434,6 +434,22 @@ export default async function handler(request, response) {
     }
     if (request.method !== 'POST') return reply(response, 405, { error:'Method not allowed.' });
     const payload = actionPayload = request.body || {};
+    if (payload.action === 'set_manager_archive') {
+      const ids = [...new Set(Array.isArray(payload.orderIds) ? payload.orderIds.map(String) : [])];
+      if (!ids.length || ids.length > 40) return reply(response, 400, { error:'Выберите от 1 до 40 заявок.' });
+      const archived = payload.archived === true;
+      const eligible = new Set(['draft', 'pending_review', 'awaiting_payment', 'cancelled', 'rejected']);
+      const changed = [], skipped = [];
+      await mapWithConcurrency(ids, 4, async id => {
+        const order = await database.getOrder(id);
+        if (!order || (archived && (!eligible.has(order.status) || order.rental_started_at || order.reservation_paid_at))) { skipped.push(id); return; }
+        const payments = archived ? await database.listOrderPayments(id) : [];
+        if (payments.some(payment => payment.status === 'paid')) { skipped.push(id); return; }
+        const updated = await database.updateOrderIfUnchanged(id, order.status, order.updated_at, { manager_archived_at:archived ? new Date().toISOString() : null, manager_archived_by:archived ? session.phone : null });
+        if (updated) changed.push(updated); else skipped.push(id);
+      });
+      return reply(response, 200, { ok:true, orders:changed, skippedCount:skipped.length, message:`${archived ? 'Перемещено в архив' : 'Возвращено из архива'}: ${changed.length}.${skipped.length ? ` Пропущено: ${skipped.length}.` : ''}` });
+    }
     if (payload.action === 'test_manager_notification') {
       try {
         await createTelegramApi(config.telegramBotToken).sendMessage(
