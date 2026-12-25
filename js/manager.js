@@ -116,6 +116,33 @@ let selectedOrderId = '';
 const paymentDrafts = new Map();
 const openPaymentForms = new Set();
 const pendingPaymentOrders = new Set();
+const managerCardUi = new Map();
+const managerCardDetailsSelectors = ['details.manager-chief-tools:not([data-payment-accounting-correction])', 'details.manager-dossier-tools', 'details.manager-chief-critical:not(.manager-test-tools)', 'details.manager-test-tools'];
+
+function rememberManagerCardUi() {
+  ordersEl.querySelectorAll('.manager-order.is-selected').forEach(card => {
+    const id = String(card.dataset.managerOrder || '');
+    if (!id) return;
+    const previous = managerCardUi.get(id) || {};
+    const delivery = card.querySelector('[data-delivery-dispatch-mode]');
+    const message = card.querySelector('[data-delivery-client-message]');
+    const details = { ...(previous.details || {}) };
+    managerCardDetailsSelectors.forEach(selector => { const node = card.querySelector(selector); if (node) details[selector] = node.open; });
+    managerCardUi.set(id, { ...previous, deliveryMode:delivery?.value ?? previous.deliveryMode, deliveryMessage:message?.value ?? previous.deliveryMessage, details });
+  });
+}
+
+function restoreManagerCardUi() {
+  ordersEl.querySelectorAll('.manager-order.is-selected').forEach(card => {
+    const state = managerCardUi.get(String(card.dataset.managerOrder || ''));
+    if (!state) return;
+    const delivery = card.querySelector('[data-delivery-dispatch-mode]');
+    if (delivery && state.deliveryMode) delivery.value = state.deliveryMode;
+    const message = card.querySelector('[data-delivery-client-message]');
+    if (message && state.deliveryMessage != null) message.value = state.deliveryMessage;
+    managerCardDetailsSelectors.forEach(selector => { const node = card.querySelector(selector); if (node && typeof state.details?.[selector] === 'boolean') node.open = state.details[selector]; });
+  });
+}
 const registryDrafts = new Map();
 const manualRentalStartDrafts = new Map();
 const paymentCorrectionDrafts = new Map();
@@ -663,6 +690,7 @@ function openReplacementPicker(orderId) {
 }
 
 function render() {
+  rememberManagerCardUi();
   if (clearTestOrdersButton) clearTestOrdersButton.hidden = !isChiefAdmin;
   // Refreshing a queue must not throw the manager to the beginning of a long
   // card while they review a return or a document.
@@ -892,6 +920,7 @@ function render() {
     return `<article class="manager-order ${isSelected ? 'is-selected' : 'is-queued'}${isMobileDetail ? ' is-mobile-detail' : ''}${fresh ? ' is-new' : ''}" data-manager-order="${order.id}" data-manager-return-method="${escape(order.return_method || '')}">${mobileOrderHeader}<div class="manager-order-top"><div><h2>${escape(order.laptop_title)}</h2><p>Заявка ${escape(String(order.id).slice(0,8).toUpperCase())} · ${escape(order.customer_name || 'Клиент не указал имя')}</p><p class="manager-order-created">Поступила: ${escape(date(order.created_at))}</p></div><span class="manager-status-pill ${escape(order.status)}">${fresh ? '● НОВАЯ' : escape(statusLabel(order.status))}</span></div>${!isSelected ? `<button class="manager-order-open" type="button" data-open-manager-order="${escape(order.id)}">Открыть заявку <span>→</span></button>` : ''}${queueNavigation}<div class="manager-order-grid"><div><span>Клиент</span><strong>${escape(order.customer_phone || '—')}</strong></div><div><span>Аренда / возврат</span><strong>${rentalPeriodLabel(order)}</strong>${returnDeadline}</div><div><span>Получение</span><strong>${escape(deliveryLabel(order))}${deliveryDetails}</strong></div><div><span>Сумма аренды</span><strong>${Number(order.total_amount || 0).toLocaleString('ru-RU')} сом</strong></div><div><span>Залог / скидка</span><strong>${Number(order.deposit_amount || 0).toLocaleString('ru-RU')} сом · ${Number(order.discount_percent || 0)}%</strong></div></div>${directDocuments}${alternativeSecurityPanel}${supportPanel}${returnAcceptance}${handoffPanel}${workflowActions ? `<div class="manager-actions manager-workflow-actions">${workflowActions}</div>` : ''}<p class="manager-order-feedback" data-order-feedback="${order.id}" hidden></p><details class="manager-order-details" ${detailsOpen ? 'open' : ''}><summary><span><strong>Детали заявки</strong><small>Документы, реестр, оплата и служебные действия</small></span><em>Открыть</em></summary><div class="manager-order-details-content">${details}</div></details>${mobileOrderFooter}</article>`;
   }).join('') : '<div class="manager-empty">По этому фильтру заявок нет.</div>';
   if (compactMobileQueue) compactMobileOrderSections();
+  restoreManagerCardUi();
   window.requestAnimationFrame(() => {
     window.scrollTo({ top:scrollPosition, behavior:'auto' });
     if (String(selectedOrderId || '') !== selectedOrderBeforeRender) return;
@@ -1458,10 +1487,9 @@ ordersEl.addEventListener('click', async event => {
     return;
   }
   const orderCard = event.target.closest('.manager-order');
-  const isControl = event.target.closest('button, a, input, textarea, select, summary, label');
   // Compact queue cards are a single selection target. Let a tap anywhere on
   // an unselected card open it, even if the tap lands on its status label.
-  if (!window.matchMedia('(max-width: 760px)').matches && orderCard && (!isControl || !orderCard.classList.contains('is-selected'))) {
+  if (!window.matchMedia('(max-width: 760px)').matches && orderCard && !orderCard.classList.contains('is-selected')) {
     selectedOrderId = orderCard.dataset.managerOrder;
     render();
     return;
@@ -1980,6 +2008,7 @@ ordersEl.addEventListener('click', async event => {
     if (payload.action === 'set_agreed_rental_price') { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
     if (payload.action === 'resolve_support_case') { const order = orders.find(item => item.id === payload.orderId); if (order) order.supportCases = (order.supportCases || []).map(item => item.kind === payload.kind ? { ...item, status:'resolved' } : item); }
     if (payload.action === 'reply_support_case') { const order = orders.find(item => item.id === payload.orderId); if (order && result.supportCase) order.supportCases = (order.supportCases || []).map(item => item.kind === payload.kind ? { ...item, ...result.supportCase } : item); }
+    if (payload.action === 'send_delivery_message') { const field = target.closest('.manager-order')?.querySelector('[data-delivery-client-message]'); if (field) field.value = ''; }
     if (['prepare_archa_handoff','record_archa_reservation','mark_locker_loaded','mark_delivery_dispatched','manager_start_rental_after_delivery','chief_start_rental_without_issue_video','send_manual_pickup_code','send_manual_return_code','start_manual_archa_return','confirm_archa_courier_return_dropoff'].includes(payload.action)) { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
     if (payload.action === 'prepare_archa_return_handoff') { const order = orders.find(item => item.id === payload.orderId); if (order) order.returnHandoffPrepared = true; }
     if (['prepare_archa_handoff','prepare_archa_return_handoff'].includes(payload.action) && result.message) {
