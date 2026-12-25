@@ -116,6 +116,7 @@ new MutationObserver(() => {
 }).observe(dashboard, { attributes:true, attributeFilter:['hidden'] });
 let selectedOrderId = '';
 const paymentDrafts = new Map();
+const openPaymentForms = new Set();
 const registryDrafts = new Map();
 const manualRentalStartDrafts = new Map();
 const paymentCorrectionDrafts = new Map();
@@ -751,13 +752,16 @@ function render() {
     const fullPaymentFields = `<section class="manager-payment-primary"><div class="manager-payment-primary-head"><strong>Полный QR-счёт</strong><small>Аренда, залог и доставка — одним понятным платежом.</small></div><div class="manager-payment-mode-switch" role="group" aria-label="Способ выставления QR"><button type="button" class="${paymentDraft.mode === 'bakai' ? 'is-active' : ''}" data-payment-mode="bakai">Автоматический Bakai QR</button><button type="button" class="${paymentDraft.mode === 'backup' ? 'is-active' : ''}" data-payment-mode="backup">Резервный статический QR</button></div><p class="manager-payment-mode-note">${paymentDraft.mode === 'backup' ? 'Клиент оплатит точную сумму по QR и прикрепит чек. Вы подтвердите поступление после сверки в банке.' : 'Банк подтвердит оплату автоматически. Если Bakai недоступен, переключитесь на резервный QR.'}</p><div class="manager-payment-fields"><label>Аренда, сом<input data-payment-rental type="number" min="0" max="1000000" step="1" value="${paymentDraft.rentalAmount}"></label><label>Возвратный залог, сом<input data-payment-deposit type="number" min="0" max="1000000" step="1" value="${paymentDraft.depositAmount}"></label>${deliveryCharge}</div><small data-payment-summary>${paymentModeLabel}: ${(paymentDraft.rentalAmount + paymentDraft.depositAmount + (paymentDraft.deliveryMode === 'rentop' ? paymentDraft.deliveryFee : 0)).toLocaleString('ru-RU')} сом.</small>${paymentDraft.mode === 'backup' ? `<button class="secondary" data-create-backup-payment="${order.id}">Показать резервный QR клиенту</button>` : `<button data-create-payment="${order.id}">Создать QR-счёт Bakai</button>`}</section>`;
     const reservationPaymentFields = `<label>Предоплата для брони, сом<input data-reservation-amount type="number" min="1" max="${paymentDraft.rentalAmount}" step="1" value="${Math.min(paymentDraft.rentalAmount, reservationDefault || paymentDraft.rentalAmount)}"></label><small>После оплаты ноутбук закрепится за клиентом на выбранные даты. Остаток аренды и возвратный залог выставляются отдельным QR только перед выдачей.</small><button class="secondary" data-create-reservation-payment="${order.id}">Выставить QR предоплаты для брони</button>`;
     const lockerQuickCheck = sameDayIssue && order.delivery_type === 'arca_locker' ? `<details class="manager-archa-quick-check"><summary><span><strong>Проверка ARCHA POINT перед срочной выдачей</strong><small>Терминал, сотрудник и закладка · 3 пункта</small></span><em>Открыть</em></summary><div class="manager-archa-quick-check-content"><p>Бронь на сегодняшнюю дату не используйте: для выдачи сегодня нужен один полный QR-счёт выше.</p><ol><li>В ArchaPoint откройте «Терминалы» и найдите: <b>${escape(order.locker_address || 'точка не выбрана')}</b>.</li><li>Проверьте статусы: «Рабочий режим», «Норма» и недавнюю связь.</li><li>Убедитесь, что сегодня есть сотрудник с ноутбуком и доступом курьера.</li></ol><p><strong>После оплаты:</strong> создайте B2C-отправление и выполните закладку. Если хотя бы один пункт не готов — согласуйте другую дату или доставку.</p></div></details>` : '';
-    const paymentAction = order.status === 'awaiting_payment' && !hasActivePayment
+    const paymentActionContent = order.status === 'awaiting_payment' && !hasActivePayment
       ? (isInvoiceGroupMaster
         ? `<div class="manager-payment-create" data-payment-draft="${order.id}"><h4>${sameDayIssue ? 'Оплата через Bakai · выдача сегодня' : reservationRequested ? 'Оплата через Bakai · бронь' : 'Оплата через Bakai'}</h4><p class="manager-action-note">${sameDayIssue ? 'Сегодня нужен один полный QR-счёт. Предоплата предназначена только для брони заранее.' : reservationRequested ? 'Создайте QR предоплаты: после оплаты ноутбук закрепится за клиентом, а остаток и залог будут выставлены перед выдачей.' : 'Основной сценарий — полный QR. Предоплата доступна ниже только для брони на будущую дату.'}</p>${invoiceGroup.length > 1 ? `<p class="manager-action-note">Один общий QR для ${invoiceGroup.length} ноутбуков: ${invoiceGroup.map(item => escape(item.laptop_title || 'Ноутбук')).join(' · ')}.</p>` : ''}${sameDayIssue ? fullPaymentFields : reservationRequested ? `${reservationPaymentFields}<details><summary>Нужен полный QR-счёт вместо брони</summary><p class="manager-action-note">Используйте только если вы согласовали с клиентом полную оплату сейчас.</p>${fullPaymentFields}</details>` : `${fullPaymentFields}<details class="manager-payment-alternative"><summary>Бронь на будущую дату — только предоплата</summary>${reservationPaymentFields}</details>`}</div>${lockerQuickCheck}`
         : `<p class="manager-action-note">Эта позиция входит в общий заказ. QR создаётся в первой позиции заказа и будет содержать все ноутбуки.</p>`)
       : order.status === 'reserved' && isInvoiceGroupMaster
         ? `<section class="manager-section"><h3>Оплаченная бронь</h3><p>Предоплата: <b>${Number(order.reservationPayment?.amount || order.reservation_amount || 0).toLocaleString('ru-RU')} сом</b>. Ноутбук уже закрыт на даты клиента.</p>${order.balancePayment?.status === 'awaiting_payment' ? '<p>QR доплаты уже показан клиенту.</p>' : `<button class="secondary" data-create-balance-payment="${order.id}">Выставить QR доплаты перед выдачей</button>`}</section>`
         : '';
+    const paymentAction = order.status === 'awaiting_payment' && isInvoiceGroupMaster && paymentActionContent
+      ? `<details class="manager-payment-disclosure" data-payment-disclosure="${escape(order.id)}" ${openPaymentForms.has(String(order.id)) ? 'open' : ''}><summary><span>Выставить QR-счёт</span><small>Открыть / свернуть</small></summary>${paymentActionContent}</details>`
+      : paymentActionContent;
     const paymentMismatch = ['confirmed','awaiting_pickup','issued','in_use'].includes(order.status) && order.payment?.status === 'awaiting_payment' ? '<p class="manager-payment-warning">Банк ещё не подтвердил этот QR. Не выдавайте ноутбук: статус заявки был изменён вручную, а оплата не зафиксирована webhook-ом.</p>' : '';
     const isBackupPayment = sharedInvoice?.provider === 'backup_qr';
     const backupReceipt = (order.events || []).find(event => event.event_type === 'customer_submitted_backup_payment_receipt_from_cabinet' && String(event?.metadata?.payment_id || '') === String(sharedInvoice?.id || ''));
@@ -1987,6 +1991,11 @@ ordersEl.addEventListener('click', async event => {
   } catch (error) { statusEl.textContent = error.message; showFeedback(error.message, 'error'); target.disabled = false; target.textContent = original; }
 });
 ordersEl.addEventListener('toggle', event => {
+  if (event.target.matches('[data-payment-disclosure]')) {
+    const id = String(event.target.dataset.paymentDisclosure || '');
+    if (event.target.open) openPaymentForms.add(id); else openPaymentForms.delete(id);
+    return;
+  }
   const correction = event.target.closest('[data-payment-accounting-correction]');
   if (correction) {
     rememberPaymentCorrectionDraft(correction);
