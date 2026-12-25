@@ -1,4 +1,7 @@
 const gate = document.getElementById('manager-gate');
+const managerLoading = document.getElementById('manager-loading');
+const managerLoadingMessage = document.getElementById('manager-loading-message');
+const managerLoadingRetry = document.getElementById('manager-loading-retry');
 const dashboard = document.getElementById('manager-dashboard');
 const ordersEl = document.getElementById('manager-orders');
 const statsEl = document.getElementById('manager-stats');
@@ -104,12 +107,7 @@ function setManagerAccessUi(isAuthenticated) {
 new MutationObserver(() => {
   if (!gate.hidden) setManagerAccessUi(false);
   else if (!dashboard.hidden) setManagerAccessUi(true);
-  else {
-    // A failed first request must leave the login available, never a blank
-    // manager shell. A successful request flips the dashboard in the same turn.
-    gate.hidden = false;
-    setManagerAccessUi(false);
-  }
+  else setManagerAccessUi(false);
 }).observe(gate, { attributes:true, attributeFilter:['hidden'] });
 new MutationObserver(() => {
   if (!dashboard.hidden && gate.hidden) setManagerAccessUi(true);
@@ -2172,4 +2170,17 @@ catalogForm?.addEventListener('submit', async event => {
     renderCatalogManager(); resetCatalogForm(); statusEl.textContent = result.message;
   } catch (error) { statusEl.textContent = error.message; } finally { button.disabled = false; button.textContent = 'Сохранить модель'; }
 });
-load();
+async function loadInitialManager() {
+  managerLoading.hidden = false;
+  managerLoadingRetry.hidden = true;
+  managerLoadingMessage.textContent = 'Проверяем вход и обновляем заявки…';
+  await load();
+  if (!gate.hidden || !dashboard.hidden) {
+    managerLoading.hidden = true;
+  } else {
+    managerLoadingMessage.textContent = statusEl.textContent || 'Не удалось загрузить панель. Проверьте соединение и попробуйте снова.';
+    managerLoadingRetry.hidden = false;
+  }
+}
+managerLoadingRetry?.addEventListener('click', loadInitialManager);
+loadInitialManager();
