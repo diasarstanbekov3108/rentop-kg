@@ -78,6 +78,7 @@ const b2bList = document.getElementById('manager-b2b-list');
 const refreshButton = document.getElementById('manager-refresh');
 let orders = [];
 const archiveSelection = new Set();
+let archiveSelectionMode = false;
 const archiveEligibleStatuses = new Set(['draft', 'pending_review', 'awaiting_payment', 'cancelled', 'rejected']);
 const isArchivedOrder = order => Boolean(order.manager_archived_at) && archiveEligibleStatuses.has(order.status) && !order.rental_started_at && !order.reservation_paid_at && !(order.payments || []).some(payment => payment.status === 'paid');
 const canSelectForArchive = order => archiveEligibleStatuses.has(order.status) && !order.rental_started_at && !order.reservation_paid_at && !(order.payments || []).some(payment => payment.status === 'paid');
@@ -930,7 +931,7 @@ function render() {
     const mobileOrderFooter = isMobileDetail ? `<footer class="manager-mobile-order-footer"><button type="button" data-close-manager-order>Закрыть заявку</button></footer>` : '';
     return `<article class="manager-order ${isSelected ? 'is-selected' : 'is-queued'}${isMobileDetail ? ' is-mobile-detail' : ''}${fresh ? ' is-new' : ''}" data-manager-order="${order.id}" data-manager-return-method="${escape(order.return_method || '')}">${mobileOrderHeader}<div class="manager-order-top"><div><h2>${escape(order.laptop_title)}</h2><p>Заявка ${escape(String(order.id).slice(0,8).toUpperCase())} · ${escape(order.customer_name || 'Клиент не указал имя')}</p><p class="manager-order-created">Поступила: ${escape(date(order.created_at))}</p></div><span class="manager-status-pill ${escape(order.status)}">${fresh ? '● НОВАЯ' : escape(statusLabel(order.status))}</span></div>${!isSelected ? `<button class="manager-order-open" type="button" data-open-manager-order="${escape(order.id)}">Открыть заявку <span>→</span></button>` : ''}${queueNavigation}<div class="manager-order-grid"><div><span>Клиент</span><strong>${escape(order.customer_phone || '—')}</strong></div><div><span>Аренда / возврат</span><strong>${rentalPeriodLabel(order)}</strong>${returnDeadline}</div><div><span>Получение</span><strong>${escape(deliveryLabel(order))}${deliveryDetails}</strong></div><div><span>Сумма аренды</span><strong>${Number(order.total_amount || 0).toLocaleString('ru-RU')} сом</strong></div><div><span>Залог / скидка</span><strong>${Number(order.deposit_amount || 0).toLocaleString('ru-RU')} сом · ${Number(order.discount_percent || 0)}%</strong></div></div>${directDocuments}${alternativeSecurityPanel}${supportPanel}${returnAcceptance}${handoffPanel}${workflowActions ? `<div class="manager-actions manager-workflow-actions">${workflowActions}</div>` : ''}<p class="manager-order-feedback" data-order-feedback="${order.id}" hidden></p><details class="manager-order-details" ${detailsOpen ? 'open' : ''}><summary><span><strong>Детали заявки</strong><small>Документы, реестр, оплата и служебные действия</small></span><em>Открыть</em></summary><div class="manager-order-details-content">${details}</div></details>${mobileOrderFooter}</article>`;
   }).join('') : '<div class="manager-empty">По этому фильтру заявок нет.</div>';
-  ordersEl.querySelectorAll('[data-manager-order]').forEach(card => {
+  if (archiveSelectionMode) ordersEl.querySelectorAll('[data-manager-order]').forEach(card => {
     const order = list.find(item => String(item.id) === card.dataset.managerOrder);
     if (!order || (filter !== 'archive' && !canSelectForArchive(order))) return;
     const label = document.createElement('label');
@@ -941,9 +942,13 @@ function render() {
     card.querySelector('.manager-order-top')?.prepend(label);
   });
   const archiveCount = document.getElementById('manager-archive-count');
-  if (archiveCount) archiveCount.textContent = `Выбрано: ${archiveSelection.size}`;
+  if (archiveCount) { archiveCount.hidden = !archiveSelectionMode; archiveCount.textContent = `Выбрано: ${archiveSelection.size}`; }
   const archiveApply = document.getElementById('manager-archive-apply');
-  if (archiveApply) archiveApply.textContent = filter === 'archive' ? 'Вернуть выбранные' : 'В архив';
+  if (archiveApply) { archiveApply.hidden = !archiveSelectionMode; archiveApply.textContent = filter === 'archive' ? 'Вернуть выбранные' : 'В архив'; }
+  const archiveSelectAll = document.getElementById('manager-archive-select-all');
+  if (archiveSelectAll) archiveSelectAll.hidden = !archiveSelectionMode;
+  const archiveMode = document.getElementById('manager-archive-mode');
+  if (archiveMode) archiveMode.textContent = archiveSelectionMode ? 'Отменить выбор' : (filter === 'archive' ? 'Выбрать для возврата' : 'Выбрать заявки');
   if (compactMobileQueue) compactMobileOrderSections();
   restoreManagerCardUi();
   window.requestAnimationFrame(() => {
@@ -1312,6 +1317,12 @@ manualRentalForm?.addEventListener('submit', async event => {
 });
 if (clearTestsButton) clearTestsButton.hidden = true;
 document.querySelector('.manager-filters').addEventListener('click', event => { const button = event.target.closest('[data-filter]'); if (button) { archiveSelection.clear(); setFilter(button.dataset.filter); } });
+document.getElementById('manager-archive-mode')?.addEventListener('click', () => {
+  archiveSelectionMode = !archiveSelectionMode;
+  archiveSelection.clear();
+  document.getElementById('manager-archive-feedback').textContent = '';
+  render();
+});
 document.getElementById('manager-archive-select-all')?.addEventListener('click', () => {
   const eligible = visibleOrders().filter(order => filter === 'archive' || canSelectForArchive(order));
   const allSelected = eligible.length && eligible.every(order => archiveSelection.has(String(order.id)));
@@ -1319,17 +1330,20 @@ document.getElementById('manager-archive-select-all')?.addEventListener('click',
   render();
 });
 document.getElementById('manager-archive-apply')?.addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const feedback = document.getElementById('manager-archive-feedback');
   const ids = [...archiveSelection];
-  if (!ids.length) { statusEl.textContent = 'Сначала выберите заявки.'; return; }
+  if (!ids.length) { feedback.textContent = 'Сначала выберите заявки.'; return; }
   const archived = filter !== 'archive';
   if (!window.confirm(`${archived ? 'Переместить в архив' : 'Вернуть из архива'} выбранные заявки: ${ids.length}? Статус и оплата не изменятся.`)) return;
-  event.currentTarget.disabled = true;
+  button.disabled = true;
+  feedback.textContent = archived ? 'Переносим заявки в архив…' : 'Возвращаем заявки…';
   try {
     const result = await api('POST', { action:'set_manager_archive', orderIds:ids, archived });
     (result.orders || []).forEach(updated => { const order = orders.find(item => String(item.id) === String(updated.id)); if (order) Object.assign(order, updated); });
-    archiveSelection.clear(); render(); statusEl.textContent = result.message;
-  } catch (error) { statusEl.textContent = error.message; }
-  finally { event.currentTarget.disabled = false; }
+    archiveSelection.clear(); archiveSelectionMode = false; render(); feedback.textContent = result.message; statusEl.textContent = result.message;
+  } catch (error) { feedback.textContent = `Не удалось выполнить действие: ${error.message}`; statusEl.textContent = error.message; }
+  finally { button.disabled = false; }
 });
 mobileNavToggle?.addEventListener('click', () => setMobileNav(!managerSidebar?.classList.contains('is-mobile-open')));
 mobileNavClose?.addEventListener('click', () => setMobileNav(false));
