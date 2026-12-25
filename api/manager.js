@@ -1132,6 +1132,29 @@ export default async function handler(request, response) {
       await database.createEvent({ order_id:order.id, event_type:'manager_changed_paid_handoff_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone, previous_method:order.delivery_type, previous_delivery_address:order.delivery_address || null, previous_locker_address:order.locker_address || null, method, address, preferred_time:preferredTime || null } });
       return reply(response, 200, { ok:true, order:updated, message:'Способ получения изменён. Оплата не менялась; сообщите клиенту новые условия.' });
     }
+    if (payload.action === 'confirm_self_pickup_handoff') {
+      const order = await database.getOrder(String(payload.orderId || ''));
+      if (!order || order.delivery_type !== 'pickup' || !['confirmed','awaiting_pickup'].includes(order.status)) return reply(response, 409, { error:'Подтверждение самовывоза доступно только после оплаты и до начала аренды. Обновите заявку.' });
+      if (order.order_group_id) return reply(response, 409, { error:'Для заказа из нескольких ноутбуков согласуйте передачу через поддержку.' });
+      const payments = await database.listOrderPayments(order.id);
+      if (!payments.some(payment => payment.status === 'paid' && ['rental','balance'].includes(payment.purpose || 'rental'))) return reply(response, 409, { error:'Сначала проверьте подтверждённую оплату аренды.' });
+      if (payload.physicalHandoffConfirmed !== true) return reply(response, 400, { error:'Подтвердите фактическую передачу ноутбука клиенту.' });
+      const startedAt = new Date().toISOString();
+      const endsAt = new Date(Date.parse(startedAt) + Math.max(1, Number(order.rental_days) || 1) * 86_400_000).toISOString();
+      const evidence = await database.listOrderDocuments(order.id);
+      const issueVideo = evidence.find(document => document.kind === 'issue_video' && document.status !== 'rejected');
+      const updated = await database.updateOrder(order.id, { status:'in_use', locker_status:'client_picked_up', rental_started_at:startedAt, rental_ends_at:endsAt });
+      await database.createEvent({ order_id:order.id, event_type:'manager_confirmed_self_pickup_handoff_from_web', actor_type:'manager', metadata:{ manager_phone:session.phone, rental_started_at:startedAt, rental_ends_at:endsAt, issue_video_document_id:issueVideo?.id || null, without_issue_video:!issueVideo } });
+      let smsSent = false;
+      if (config.nikitaSms.enabled) {
+        try {
+          const formatter = new Intl.DateTimeFormat('ru-RU', { timeZone:TIME_ZONE, day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit' });
+          await createNikitaSmsClient(config.nikitaSms).send({ phone:order.customer_phone, text:`RENTOP.KG: получение по заявке ${String(order.id).slice(0, 8).toUpperCase()} подтверждено менеджером. Аренда началась ${formatter.format(new Date(startedAt))} и действует до ${formatter.format(new Date(endsAt))} (Бишкек).` });
+          smsSent = true;
+        } catch (error) { console.error('Self-pickup rental-start SMS failed:', error.message); }
+      }
+      return reply(response, 200, { ok:true, order:updated, message:smsSent ? 'Передача подтверждена, аренда началась. Клиенту отправлено SMS со сроком.' : 'Передача подтверждена, аренда началась. SMS не отправлено; срок виден в кабинете клиента.' });
+    }
     if (payload.action === 'mark_self_pickup_ready') {
       const order = await database.getOrder(String(payload.orderId || ''));
       if (!order || order.status !== 'confirmed' || order.delivery_type !== 'pickup') return reply(response, 409, { error:'Самовывоз доступен после оплаты и выбора способа получения.' });
