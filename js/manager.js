@@ -115,6 +115,7 @@ new MutationObserver(() => {
 let selectedOrderId = '';
 const paymentDrafts = new Map();
 const openPaymentForms = new Set();
+const pendingPaymentOrders = new Set();
 const registryDrafts = new Map();
 const manualRentalStartDrafts = new Map();
 const paymentCorrectionDrafts = new Map();
@@ -747,7 +748,8 @@ function render() {
       ? `<section class="manager-section manager-agreed-price"><h3>Индивидуальная цена аренды</h3><p>Стандартно по ставке: <b>${standardRentalAmount.toLocaleString('ru-RU')} сом</b>. Эта цена сохранится в заявке и станет основой для полного QR, брони и остатка.</p><div class="manager-payment-create"><label>Согласованная сумма за весь срок, сом<input data-agreed-rental-amount type="number" min="1" max="1000000" step="1" value="${agreedRentalAmount}"></label><label>Причина договорённости<input data-agreed-rental-note type="text" maxlength="500" placeholder="Например: месяц аренды по договорённости"></label><button class="secondary" data-save-agreed-rental-price="${order.id}">Сохранить цену</button></div></section>`
       : '';
     const paymentModeLabel = paymentDraft.mode === 'backup' ? 'Резервный статический QR' : 'Автоматический Bakai QR';
-    const fullPaymentFields = `<section class="manager-payment-primary"><div class="manager-payment-primary-head"><strong>Полный QR-счёт</strong><small>Аренда, залог и доставка — одним понятным платежом.</small></div><div class="manager-payment-mode-switch" role="group" aria-label="Способ выставления QR"><button type="button" class="${paymentDraft.mode === 'bakai' ? 'is-active' : ''}" data-payment-mode="bakai">Автоматический Bakai QR</button><button type="button" class="${paymentDraft.mode === 'backup' ? 'is-active' : ''}" data-payment-mode="backup">Резервный статический QR</button></div><p class="manager-payment-mode-note">${paymentDraft.mode === 'backup' ? 'Клиент оплатит точную сумму по QR и прикрепит чек. Вы подтвердите поступление после сверки в банке.' : 'Банк подтвердит оплату автоматически. Если Bakai недоступен, переключитесь на резервный QR.'}</p><div class="manager-payment-fields"><label>Аренда, сом<input data-payment-rental type="number" min="0" max="1000000" step="1" value="${paymentDraft.rentalAmount}"></label><label>Возвратный залог, сом<input data-payment-deposit type="number" min="0" max="1000000" step="1" value="${paymentDraft.depositAmount}"></label>${deliveryCharge}</div><small data-payment-summary>${paymentModeLabel}: ${(paymentDraft.rentalAmount + paymentDraft.depositAmount + (paymentDraft.deliveryMode === 'rentop' ? paymentDraft.deliveryFee : 0)).toLocaleString('ru-RU')} сом.</small>${paymentDraft.mode === 'backup' ? `<button class="secondary" data-create-backup-payment="${order.id}">Показать резервный QR клиенту</button>` : `<button data-create-payment="${order.id}">Создать QR-счёт Bakai</button>`}</section>`;
+    const paymentPending = pendingPaymentOrders.has(String(order.id));
+    const fullPaymentFields = `<section class="manager-payment-primary" ${paymentPending ? 'aria-busy="true"' : ''}><div class="manager-payment-primary-head"><strong>Полный QR-счёт</strong><small>Аренда, залог и доставка — одним понятным платежом.</small></div><div class="manager-payment-mode-switch" role="group" aria-label="Способ выставления QR"><button type="button" class="${paymentDraft.mode === 'bakai' ? 'is-active' : ''}" data-payment-mode="bakai" ${paymentPending ? 'disabled' : ''}>Автоматический Bakai QR</button><button type="button" class="${paymentDraft.mode === 'backup' ? 'is-active' : ''}" data-payment-mode="backup" ${paymentPending ? 'disabled' : ''}>Резервный статический QR</button></div><p class="manager-payment-mode-note">${paymentDraft.mode === 'backup' ? 'Клиент оплатит точную сумму по QR и прикрепит чек. Вы подтвердите поступление после сверки в банке.' : 'Банк подтвердит оплату автоматически. Если Bakai недоступен, переключитесь на резервный QR.'}</p><div class="manager-payment-fields"><label>Аренда, сом<input data-payment-rental type="number" min="0" max="1000000" step="1" value="${paymentDraft.rentalAmount}"></label><label>Возвратный залог, сом<input data-payment-deposit type="number" min="0" max="1000000" step="1" value="${paymentDraft.depositAmount}"></label>${deliveryCharge}</div><small data-payment-summary>${paymentModeLabel}: ${(paymentDraft.rentalAmount + paymentDraft.depositAmount + (paymentDraft.deliveryMode === 'rentop' ? paymentDraft.deliveryFee : 0)).toLocaleString('ru-RU')} сом.</small>${paymentPending ? '<div class="manager-qr-progress" role="status"><span class="manager-qr-spinner" aria-hidden="true"></span>Отправляем QR-счёт клиенту…</div>' : paymentDraft.mode === 'backup' ? `<button class="secondary" data-create-backup-payment="${order.id}">Показать резервный QR клиенту</button>` : `<button data-create-payment="${order.id}">Создать QR-счёт Bakai</button>`}</section>`;
     const reservationPaymentFields = `<label>Предоплата для брони, сом<input data-reservation-amount type="number" min="1" max="${paymentDraft.rentalAmount}" step="1" value="${Math.min(paymentDraft.rentalAmount, reservationDefault || paymentDraft.rentalAmount)}"></label><small>После оплаты ноутбук закрепится за клиентом на выбранные даты. Остаток аренды и возвратный залог выставляются отдельным QR только перед выдачей.</small><button class="secondary" data-create-reservation-payment="${order.id}">Выставить QR предоплаты для брони</button>`;
     const lockerQuickCheck = sameDayIssue && order.delivery_type === 'arca_locker' ? `<details class="manager-archa-quick-check"><summary><span><strong>Проверка ARCHA POINT перед срочной выдачей</strong><small>Терминал, сотрудник и закладка · 3 пункта</small></span><em>Открыть</em></summary><div class="manager-archa-quick-check-content"><p>Бронь на сегодняшнюю дату не используйте: для выдачи сегодня нужен один полный QR-счёт выше.</p><ol><li>В ArchaPoint откройте «Терминалы» и найдите: <b>${escape(order.locker_address || 'точка не выбрана')}</b>.</li><li>Проверьте статусы: «Рабочий режим», «Норма» и недавнюю связь.</li><li>Убедитесь, что сегодня есть сотрудник с ноутбуком и доступом курьера.</li></ol><p><strong>После оплаты:</strong> создайте B2C-отправление и выполните закладку. Если хотя бы один пункт не готов — согласуйте другую дату или доставку.</p></div></details>` : '';
     const paymentActionContent = order.status === 'awaiting_payment' && !hasActivePayment
@@ -914,6 +916,7 @@ function compactMobileOrderSections() {
 }
 
 function hasManagerDraft() {
+  if (pendingPaymentOrders.size) return true;
   // Saved registry values must not pause live sync forever. Pause only while
   // a manager is actively typing or selecting a value.
   return Boolean(document.activeElement?.matches('.manager-order textarea, .manager-order input, .manager-order select'));
@@ -1428,6 +1431,7 @@ ordersEl.addEventListener('click', async event => {
     const form = paymentMode.closest('[data-payment-draft]');
     const orderId = String(form?.dataset.paymentDraft || '');
     if (!orderId) return;
+    if (pendingPaymentOrders.has(orderId)) return;
     const previous = paymentDrafts.get(orderId) || {};
     paymentDrafts.set(orderId, { ...previous, mode:paymentMode.dataset.paymentMode === 'backup' ? 'backup' : 'bakai' });
     updatePaymentDraft(form);
@@ -1623,6 +1627,7 @@ ordersEl.addEventListener('click', async event => {
     payload = { action:'settle_early_return', orderId:settleEarlyReturn.dataset.settleEarlyReturn, settlementType, amount, note };
     successMessage = 'Решение по досрочному возврату записано в историю заявки.';
   } else if (createPayment) {
+    if (pendingPaymentOrders.has(String(createPayment.dataset.createPayment))) return;
     const form = createPayment.closest('[data-payment-draft]');
     updatePaymentDraft(form);
     const draft = paymentDrafts.get(String(createPayment.dataset.createPayment)) || {};
@@ -1636,6 +1641,7 @@ ordersEl.addEventListener('click', async event => {
     payload = { action:'create_bakai_payment', orderId:createPayment.dataset.createPayment, rentalAmount, depositAmount, deliveryFee, deliveryChargeMode:draft.deliveryMode || 'external' };
     successMessage = 'QR-счёт Bakai создан и показан клиенту в личном кабинете.';
   } else if (createBackupPayment) {
+    if (pendingPaymentOrders.has(String(createBackupPayment.dataset.createBackupPayment))) return;
     const form = createBackupPayment.closest('[data-payment-draft]');
     updatePaymentDraft(form);
     const draft = paymentDrafts.get(String(createBackupPayment.dataset.createBackupPayment)) || {};
@@ -1942,7 +1948,10 @@ ordersEl.addEventListener('click', async event => {
   }
   target.disabled = true;
   const original = target.textContent;
-  target.textContent = createPayment || createReservationPayment || createBalancePayment || createExtensionPayment ? 'Создаём QR…' : createBackupDepositPayment ? 'Показываем QR…' : 'Сохраняем…';
+  const isFullQr = Boolean(createPayment || createBackupPayment);
+  if (isFullQr) pendingPaymentOrders.add(String(payload.orderId));
+  target.textContent = isFullQr ? 'Отправляем QR-счёт клиенту…' : createReservationPayment || createBalancePayment || createExtensionPayment ? 'Создаём QR…' : createBackupDepositPayment ? 'Показываем QR…' : 'Сохраняем…';
+  if (isFullQr) { target.classList.add('manager-qr-sending'); target.setAttribute('aria-busy', 'true'); }
   if (createPayment || createReservationPayment || createBalancePayment || createExtensionPayment) showFeedback('Отправляем запрос в Bakai…');
   try {
     const result = await api('POST', payload);
@@ -1950,7 +1959,7 @@ ordersEl.addEventListener('click', async event => {
     if (payload.action === 'review_document') orders.forEach(order => order.documents.forEach(document => { if (document.id === payload.documentId) { document.status = result.document?.status || payload.status; document.reviewer_note = payload.note || document.reviewer_note; if (result.order?.status) order.status = result.order.status; } }));
     if (payload.action === 'advance_order') { const order = orders.find(item => item.id === payload.orderId); if (order) order.status = result.order?.status || payload.nextStatus; }
     if (['complete_return_acceptance', 'complete_return_without_customer_video', 'complete_archa_locker_return'].includes(payload.action)) { const order = orders.find(item => item.id === payload.orderId); if (order && result.order) Object.assign(order, result.order); }
-    if (payload.action === 'create_bakai_payment') { const order = orders.find(item => item.id === payload.orderId); if (order) order.payment = result.payment; }
+    if (['create_bakai_payment', 'create_backup_payment'].includes(payload.action)) { const order = orders.find(item => item.id === payload.orderId); if (order) order.payment = result.payment; pendingPaymentOrders.delete(String(payload.orderId)); openPaymentForms.delete(String(payload.orderId)); }
     if (payload.action === 'create_reservation_bakai_payment') { const order = orders.find(item => item.id === payload.orderId); if (order) { order.reservationPayment = result.payment; order.payment = result.payment; } }
     if (payload.action === 'create_balance_bakai_payment') { const order = orders.find(item => item.id === payload.orderId); if (order) { order.balancePayment = result.payment; order.payment = result.payment; } }
     if (payload.action === 'create_backup_deposit_payment') { const order = orders.find(item => item.id === payload.orderId); if (order) order.depositPayment = result.payment; }
@@ -1985,8 +1994,8 @@ ordersEl.addEventListener('click', async event => {
     // checks. Reload them immediately so the action cannot be shown from a
     // stale local card after the manager just accepted a file or saved ID data.
     if (['review_document', 'save_order_registry', 'set_agreed_rental_price'].includes(payload.action)) { await load(true); statusEl.textContent = successMessage; }
-    else { render(); window.setTimeout(() => load(true), 900); }
-  } catch (error) { statusEl.textContent = error.message; showFeedback(error.message, 'error'); target.disabled = false; target.textContent = original; }
+    else { render(); if (isFullQr) { const currentFeedback = ordersEl.querySelector(`[data-order-feedback="${CSS.escape(String(payload.orderId))}"]`); if (currentFeedback) { currentFeedback.textContent = visibleSuccess; currentFeedback.className = 'manager-order-feedback is-success'; currentFeedback.hidden = false; } } window.setTimeout(() => load(true), 900); }
+  } catch (error) { if (isFullQr) pendingPaymentOrders.delete(String(payload.orderId)); const message = isFullQr && (!error.status || error.status >= 500) ? `${error.message || 'Нет ответа от сервера.'} Обновите заявку и проверьте, появился ли счёт, прежде чем повторять.` : error.message; statusEl.textContent = message; if (isFullQr && !target.isConnected) { render(); const currentFeedback = ordersEl.querySelector(`[data-order-feedback="${CSS.escape(String(payload.orderId))}"]`); if (currentFeedback) { currentFeedback.textContent = message; currentFeedback.className = 'manager-order-feedback is-error'; currentFeedback.hidden = false; } } else showFeedback(message, 'error'); target.disabled = false; target.textContent = original; target.classList.remove('manager-qr-sending'); target.removeAttribute('aria-busy'); }
 });
 ordersEl.addEventListener('toggle', event => {
   if (event.target.matches('[data-payment-disclosure]')) {
