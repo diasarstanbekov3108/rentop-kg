@@ -477,7 +477,7 @@ function visibleOrders() {
     if (query && !`${order.id} ${order.customer_name} ${order.customer_phone} ${order.laptop_title}`.toLowerCase().includes(query)) return false;
     if (filter === 'new') return ['pending_review','awaiting_payment','payment_review','reserved','confirmed','awaiting_archa_reservation','awaiting_locker_loading','awaiting_pickup'].includes(order.status);
     if (filter === 'drafts') return order.status === 'draft';
-    if (filter === 'documents') return order.documents.some(document => document.status === 'pending_review');
+    if (filter === 'documents') return !['cancelled','rejected','completed'].includes(order.status) && order.documents.some(document => document.status === 'pending_review');
     if (filter === 'extensions') return order.requests.some(request => ['extension','replacement'].includes(request.kind) && ['open','in_progress'].includes(request.status));
     if (filter === 'loyalty') return order.documents.some(document => document.kind === 'benefit_proof' && document.status === 'pending_review') || order.benefits?.some(benefit => benefit.status === 'pending_review');
     if (filter === 'active') return ['in_use','incident'].includes(order.status);
@@ -678,7 +678,7 @@ function render() {
   if (compactMobileQueue && selectedOrderId) setMobileOrderView(true);
   else setMobileOrderView(false);
   const rentalOrders = orders.filter(order => order.closing_reason !== 'buyout');
-  const pendingDocs = rentalOrders.reduce((total, order) => total + order.documents.filter(document => document.status === 'pending_review').length, 0);
+  const pendingDocs = rentalOrders.reduce((total, order) => total + (['cancelled','rejected','completed'].includes(order.status) ? 0 : order.documents.filter(document => document.status === 'pending_review').length), 0);
   const active = rentalOrders.filter(order => ['in_use','incident'].includes(order.status)).length;
   const returns = rentalOrders.filter(order => ['return_requested','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned'].includes(order.status));
   const fresh = rentalOrders.filter(order => ['pending_review','awaiting_payment','payment_review','reserved','confirmed','awaiting_archa_reservation','awaiting_locker_loading','awaiting_pickup'].includes(order.status)).length;
