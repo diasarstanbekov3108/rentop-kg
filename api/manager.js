@@ -1114,6 +1114,27 @@ export default async function handler(request, response) {
       }
       return reply(response, 200, { ok:true, order:updated });
     }
+    if (payload.action === 'chief_complete_rental_after_physical_return') {
+      if (!isChiefAdmin) return reply(response, 403, { error:'Ручное завершение доступно только главному администратору.' });
+      const order = await database.getOrder(String(payload.orderId || ''));
+      if (!order) return reply(response, 404, { error:'Заявка не найдена.' });
+      const allowed = ['issued','in_use','return_requested','awaiting_return_reservation','awaiting_return_dropoff','awaiting_return_collection','returned'];
+      if (!allowed.includes(order.status)) return reply(response, 409, { error:'Аренда уже закрыта или не находится на этапе использования или возврата. Обновите заявку.' });
+      if (payload.physicalReturnConfirmed !== true) return reply(response, 400, { error:'Подтвердите фактическое получение ноутбука и комплекта.' });
+      const condition = String(payload.returnConditionNote || '').trim().replace(/\s+/g, ' ').slice(0, 2000);
+      const reason = String(payload.reason || '').trim().replace(/\s+/g, ' ').slice(0, 1000);
+      if (condition.length < 3 || reason.length < 3) return reply(response, 400, { error:'Укажите состояние ноутбука и причину ручного завершения.' });
+      const documents = await database.listOrderDocuments(order.id);
+      const returnVideo = documents.find(document => document.kind === 'return_video');
+      const returnRequests = (await database.listCustomerRequests(order.id)).filter(request => request.kind === 'early_return' && ['open','in_progress'].includes(request.status));
+      const returnedAt = new Date().toISOString();
+      const updated = await database.updateOrderIfUnchanged(order.id, order.status, order.updated_at, { status:'completed', return_condition_note:condition, returned_at:returnedAt });
+      if (!updated) return reply(response, 409, { error:'Заявка изменилась во время обработки. Обновите её и проверьте статус.' });
+      await Promise.all(returnRequests.map(request => database.updateCustomerRequest(request.id, { status:'resolved', resolved_at:returnedAt })));
+      await database.createEvent({ order_id:order.id, event_type:'chief_admin_completed_physical_return_from_web', actor_type:'chief_admin', metadata:{ previous_status:order.status, return_condition_note:condition, reason, accepted_at:returnedAt, manager_phone:session.phone, return_video_status:returnVideo?.status || 'not_provided', resolved_return_requests:returnRequests.map(request => request.id) } });
+      await notifyCustomerRentalCompleted(config, database, updated);
+      return reply(response, 200, { ok:true, order:updated, message:'Физический возврат зафиксирован. Аренда завершена в панели и кабинете клиента.' });
+    }
     if (payload.action === 'complete_return_acceptance') {
       const order = await database.getOrder(String(payload.orderId || ''));
       const returnConditionNote = String(payload.returnConditionNote || '').trim().replace(/\s+/g, ' ').slice(0, 2000);
